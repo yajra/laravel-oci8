@@ -272,6 +272,7 @@ The tables below cover Laravel 13 builder operations whose behavior depends on t
 |:--|:--|:--|
 | Supported | Selects, aliases, expressions, subqueries, `distinct()`, unions, aggregates, grouping, having, ordering, and random ordering | Uses Oracle's regular row-level `DISTINCT`. |
 | Supported | Standard `where` clauses, column comparisons, null-safe equality, `whereIn()` / `whereNotIn()`, ranges, date/time parts, row values, existence clauses, dynamic where clauses, and raw predicates | `whereIn()` automatically splits lists larger than Oracle's 1,000-expression limit. |
+| Supported | Bitwise operators in `where()` and `having()` | See [Bitwise filters](#bitwise-filters) for the operator list and Oracle behavior. |
 | Supported | `whereLike()` and `whereNotLike()` with case-sensitive or case-insensitive matching | Case-insensitive matching uses `COLLATE BINARY_CI` on Oracle 12cR2+ and an `UPPER(...)` fallback on older versions. |
 | Supported | `whereFullText()` and `orWhereFullText()` | Uses Oracle Text `CONTAINS`; the required Oracle Text indexes and preferences must exist. |
 | Supported | JSON path selection, boolean comparisons, `whereJsonContains()`, `whereJsonContainsKey()`, and `whereJsonLength()` | Requires Oracle 12c+. |
@@ -293,6 +294,33 @@ The tables below cover Laravel 13 builder operations whose behavior depends on t
 | No-op | The column list passed to `distinct(...)` | Oracle SQL applies `DISTINCT` to the complete selected row; the distinct-on column list is ignored. |
 | No-op | `orderBy()`, `limit()`, and `offset()` on non-joined `update()`, on `updateFrom()`, or on `delete()` | These clauses are not included in those Oracle mutation statements. A joined `update()` applies them inside its `ROWID` subquery. |
 | No-op | Options passed to `whereFullText()` | Oracle Text compilation currently ignores Laravel's language, mode, and expansion options. |
+
+#### Bitwise filters
+
+`where()` keeps rows and `having()` keeps groups when the bitwise result is nonzero.
+For example, given flag values `1`, `4`, `5`, and `8`, both queries match `4` and `5` because both have the `4` bit set.
+
+```php
+$rows = DB::table('bitwise_flags')->where('flags', '&', 4)->get();
+
+$groups = DB::table('bitwise_flags')
+    ->select('flags')
+    ->groupBy('flags')
+    ->having('flags', '&', 4)
+    ->get();
+```
+
+| Operator | Matches when |
+|:--|:--|
+| `&` (AND) | The value and mask share at least one set bit. |
+| `\|` (OR) | At least one operand is nonzero. |
+| `^` or `#` (XOR) | The operands differ. |
+| `&~` (AND NOT) | The value has at least one set bit outside the mask. |
+| `<<` (left shift) | The truncated value is nonzero and the shift count is not null. |
+| `>>` (arithmetic right shift) | Dividing the value by two raised to the shift count and rounding down gives a nonzero result. |
+
+Oracle truncates fractional values and masks toward zero. Use nonnegative integer shift counts.
+The driver caps right shifts at 128 bits, so larger counts yield `0` for nonnegative values and `-1` for negative values.
 
 ## Credits
 
