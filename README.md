@@ -270,6 +270,7 @@ The tables below cover Laravel 13 builder operations whose behavior depends on t
 |:--|:--|:--|
 | Supported | Selects, aliases, expressions, subqueries, `distinct()`, unions, aggregates, grouping, having, ordering, and random ordering | Uses Oracle's regular row-level `DISTINCT`. |
 | Supported | Standard `where` clauses, column comparisons, null-safe equality, `whereIn()` / `whereNotIn()`, ranges, date/time parts, row values, existence clauses, dynamic where clauses, and raw predicates | `whereIn()` automatically splits lists larger than Oracle's 1,000-expression limit. |
+| Supported | Bitwise operators in `where()` and `having()` | See [Bitwise filters](#bitwise-filters) for the operator list and Oracle behavior. |
 | Supported | `whereLike()` and `whereNotLike()` with case-sensitive or case-insensitive matching | Case-insensitive matching uses `COLLATE BINARY_CI` on Oracle 12cR2+ and an `UPPER(...)` fallback on older versions. |
 | Supported | `whereFullText()` and `orWhereFullText()` | Uses Oracle Text `CONTAINS`; the required Oracle Text indexes and preferences must exist. |
 | Supported | JSON path selection, boolean comparisons, `whereJsonContains()`, `whereJsonContainsKey()`, and `whereJsonLength()` | Requires Oracle 12c+. |
