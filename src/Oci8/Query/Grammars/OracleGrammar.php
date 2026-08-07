@@ -10,6 +10,7 @@ use Illuminate\Database\Query\JoinLateralClause;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use JsonSerializable;
+use OCILob;
 use RuntimeException;
 use stdClass;
 use Yajra\Oci8\Oci8Connection;
@@ -48,6 +49,18 @@ class OracleGrammar extends Grammar
      * @var int
      */
     protected $labelSearchFullText = 1;
+
+    public function substituteBindingsIntoRawSql($sql, $bindings): string
+    {
+        $bindings = array_map(static fn ($value) => match (true) {
+            is_resource($value),
+            gettype($value) === 'resource (closed)',
+            $value instanceof OCILob => '[LOB]',
+            default => $value,
+        }, $bindings);
+
+        return parent::substituteBindingsIntoRawSql($sql, $bindings);
+    }
 
     /**
      * Compile a delete statement with joins into SQL.
