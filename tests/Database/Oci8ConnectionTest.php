@@ -20,6 +20,57 @@ class Oci8ConnectionTest extends TestCase
         m::close();
     }
 
+    public function test_blob_retry_restores_each_original_offset(): void
+    {
+        $first = fopen('data://text/plain,prefix-payload', 'r');
+        $second = fopen('data://text/plain,other', 'r');
+        fseek($first, 7);
+
+        $statement = m::mock(PDOStatement::class);
+        $reads = [];
+        $statement->shouldReceive('bindValue')->times(4)->andReturnUsing(function ($key, $stream, $type) use (&$reads) {
+            $this->assertSame(PDO::PARAM_LOB, $type);
+            $reads[] = stream_get_contents($stream, count($reads) === 1 ? 2 : -1);
+
+            return true;
+        });
+        $statement->shouldReceive('execute')->twice()->andReturnUsing(
+            fn () => throw new PDOException('ORA-03113'),
+            fn () => true,
+        );
+        $pdo = m::mock(PDO::class);
+        $pdo->shouldReceive('prepare')->twice()->andReturn($statement);
+        $connection = new Oci8Connection($pdo);
+        $connection->setReconnector(fn () => $connection);
+
+        $connection->insert('insert into files values (?, ?)', [$first, $second]);
+
+        $this->assertSame(['payload', 'ot', 'payload', 'other'], $reads);
+    }
+
+    public function test_blob_retry_skips_non_seekable_stream(): void
+    {
+        [$reader, $writer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+        fwrite($writer, 'payload');
+        fclose($writer);
+
+        $statement = m::mock(PDOStatement::class);
+        $statement->shouldReceive('bindValue')->once()->andReturnUsing(function ($key, $stream) {
+            $this->assertSame('payload', stream_get_contents($stream));
+
+            return true;
+        });
+        $statement->shouldReceive('execute')->once()->andThrow(new PDOException('ORA-03113'));
+        $pdo = m::mock(PDO::class);
+        $pdo->shouldReceive('prepare')->once()->andReturn($statement);
+        $connection = new Oci8Connection($pdo);
+        $connection->setReconnector(fn () => $connection);
+
+        $this->expectException(QueryException::class);
+        $this->expectExceptionMessage('ORA-03113');
+        $connection->insert('insert into files values (?)', [$reader]);
+    }
+
     public function test_get_schema()
     {
         $connection = m::mock(Oci8Connection::class);
