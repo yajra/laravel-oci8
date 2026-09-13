@@ -173,7 +173,7 @@ class OracleGrammar extends Grammar
 
             $sql .= ", constraint {$index} foreign key ( {$columns} ) references {$on} ( {$onColumns} )";
 
-            $sql .= $this->compileOnDelete($foreign);
+            $sql = $this->appendForeignKeyActions($foreign, $sql);
 
             $sql = $this->appendDeferrableClause($foreign, $sql);
             $sql = $this->appendNotValidClause($foreign, $sql);
@@ -424,7 +424,7 @@ class OracleGrammar extends Grammar
 
             $sql .= "foreign key ( {$columns} ) references {$on} ( {$onColumns} )";
 
-            $sql .= $this->compileOnDelete($command);
+            $sql = $this->appendForeignKeyActions($command, $sql);
 
             $sql = $this->appendDeferrableClause($command, $sql);
 
@@ -435,25 +435,32 @@ class OracleGrammar extends Grammar
     }
 
     /**
-     * Compile the "on delete" clause of a foreign key.
-     *
-     * Oracle accepts only "cascade" and "set null". Its implicit rule, NO ACTION, already refuses to
-     * delete a referenced row, so "restrict" (restrictOnDelete()) and "no action" (noActionOnDelete())
-     * compile to no clause instead of a syntax error (ORA-02000).
+     * Append the referential actions supported by Oracle.
      */
-    protected function compileOnDelete(Fluent $foreign): string
+    protected function appendForeignKeyActions(Fluent $command, string $sql): string
     {
-        if (is_null($foreign->onDelete)) {
-            return '';
+        if (! is_null($command->onUpdate)) {
+            $action = strtolower(trim((string) $command->onUpdate));
+
+            throw new LogicException("Oracle does not support ON UPDATE actions [{$action}] on foreign keys.");
         }
 
-        $action = strtolower(trim((string) $foreign->onDelete));
+        if (is_null($command->onDelete)) {
+            return $sql;
+        }
 
+        $action = strtolower(trim((string) $command->onDelete));
+
+        // Oracle's implicit NO ACTION rule also provides RESTRICT semantics.
         if (in_array($action, ['restrict', 'no action'], true)) {
-            return '';
+            return $sql;
         }
 
-        return " on delete {$foreign->onDelete}";
+        if (! in_array($action, ['cascade', 'set null'], true)) {
+            throw new InvalidArgumentException("Oracle does not support the ON DELETE action [{$action}].");
+        }
+
+        return $sql." on delete {$action}";
     }
 
     /**
