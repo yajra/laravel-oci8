@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use LogicException;
 use Mockery as m;
 use PDOException;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Yajra\Oci8\Oci8Connection as Connection;
 use Yajra\Oci8\Query\Processors\OracleProcessor;
@@ -1359,8 +1360,7 @@ class Oci8SchemaGrammarTest extends TestCase
 
     public function test_get_columns_reuses_sql_with_bindings_for_prefixed_tables(): void
     {
-        $connection = $this->getConnection(prefix: 'app_');
-        $connection->shouldReceive('getConfig')->with('username')->andReturn('default_schema');
+        $connection = $this->getConnection(prefix: 'app_', schemaPrefix: 'default_schema');
         $connection->shouldReceive('getPostProcessor')->andReturn(new OracleProcessor);
 
         $sql = str_replace(
@@ -1387,6 +1387,18 @@ class Oci8SchemaGrammarTest extends TestCase
         $this->assertSame(
             'select column_name from all_tab_cols where upper(owner) = upper(\'schema\') and upper(table_name) = upper(\'test_table\') and (hidden_column = \'NO\' or user_generated = \'YES\') order by column_id',
             $grammar->compileColumnExists('schema', 'test_table')
+        );
+    }
+
+    #[TestWith(['11g', "hidden_column = 'NO'"])]
+    #[TestWith(['12c', "(hidden_column = 'NO' or user_generated = 'YES')"])]
+    public function test_compile_column_exists_escapes_metadata_values(string $serverVersion, string $hiddenColumnFilter): void
+    {
+        $grammar = $this->getGrammar($this->getConnection(serverVersion: $serverVersion));
+
+        $this->assertSame(
+            "select column_name from all_tab_cols where upper(owner) = upper('sche''ma') and upper(table_name) = upper('test''table') and {$hiddenColumnFilter} order by column_id",
+            $grammar->compileColumnExists("sche'ma", "test'table")
         );
     }
 
@@ -1420,6 +1432,14 @@ class Oci8SchemaGrammarTest extends TestCase
 
         $sql = $grammar->compileColumns('schema', 'test_table');
         $this->assertEquals($expected, $sql);
+    }
+
+    public function test_compile_columns_escapes_metadata_values(): void
+    {
+        $sql = $this->getGrammar()->compileColumns("sche'ma", "test'table");
+
+        $this->assertStringContainsString("upper(t.table_name) = upper('test''table')", $sql);
+        $this->assertStringContainsString("upper(t.owner) = upper('sche''ma')", $sql);
     }
 
     public function test_compile_views_method()
