@@ -227,8 +227,10 @@ class OracleGrammar extends Grammar
     public function compileColumnExists(string $database, string $table): string
     {
         $hiddenColumnFilter = $this->getHiddenColumnFilter();
+        $database = $this->quoteMetadataValue($database);
+        $table = $this->quoteMetadataValue($table);
 
-        return "select column_name from all_tab_cols where upper(owner) = upper('{$database}') and upper(table_name) = upper('{$table}') and {$hiddenColumnFilter} order by column_id";
+        return "select column_name from all_tab_cols where upper(owner) = upper({$database}) and upper(table_name) = upper({$table}) and {$hiddenColumnFilter} order by column_id";
     }
 
     /**
@@ -241,7 +243,10 @@ class OracleGrammar extends Grammar
     {
         $schema ??= $this->connection->getSchema();
 
-        return $this->compileColumnsQuery("'{$schema}'", "'{$table}'");
+        return $this->compileColumnsQuery(
+            $this->quoteMetadataValue((string) $schema),
+            $this->quoteMetadataValue((string) $table)
+        );
     }
 
     /**
@@ -295,6 +300,14 @@ class OracleGrammar extends Grammar
         return $this->connection->isVersionAboveOrEqual('12c')
             ? "({$prefix}hidden_column = 'NO' or {$prefix}user_generated = 'YES')"
             : "{$prefix}hidden_column = 'NO'";
+    }
+
+    /**
+     * Quote a metadata query value after escaping embedded string delimiters.
+     */
+    protected function quoteMetadataValue(string $value): string
+    {
+        return $this->quoteString(str_replace("'", "''", $value));
     }
 
     /**
