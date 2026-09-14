@@ -191,6 +191,8 @@ This is the baseline, if no version is set, this version is assumed.
 - JoinLateral support ([#989](https://github.com/yajra/laravel-oci8/pull/989))
 ### 12cR2
 - In whereLike use `binary ci` for case insensitivity. ([#945](https://github.com/yajra/laravel-oci8/pull/945))
+### 18c
+- `whereJsonContains()` uses a CLOB projection to compare JSON array strings larger than 4,000 bytes.
 ### 19c
 - JSON path updates with query builder `update(['options->path' => $value])`. ([#1007](https://github.com/yajra/laravel-oci8/pull/1007))
 ### 21c
@@ -221,6 +223,8 @@ To use, just update `auth.php` config and set the driver to `oracle`
 Laravel-OCI8 provides JSON query support for Oracle databases.
 
 >⚠️This requires Oracle 12c02 or higher.
+
+On Oracle 12c, `whereJsonContains()` can compare individual JSON array strings up to 4,000 bytes. The full JSON document can exceed 4,000 bytes when stored in a CLOB. Comparing a larger array string requires Oracle 18c or newer.
 
 JSON path updates using Laravel's `update(['json->key' => ...])` syntax are supported on Oracle 19c or higher:
 
@@ -273,6 +277,7 @@ The tables below cover Laravel 13 builder operations whose behavior depends on t
 | Supported | `whereLike()` and `whereNotLike()` with case-sensitive or case-insensitive matching | Case-insensitive matching uses `COLLATE BINARY_CI` on Oracle 12cR2+ and an `UPPER(...)` fallback on older versions. |
 | Supported | `whereFullText()` and `orWhereFullText()` | Uses Oracle Text `CONTAINS`; the required Oracle Text indexes and preferences must exist. |
 | Supported | JSON path selection, boolean comparisons, `whereJsonContains()`, `whereJsonContainsKey()`, and `whereJsonLength()` | Requires Oracle 12c+. |
+| Supported | JSON overlap predicates | Requires Oracle 12c+. The comparison accepts scalar values, null, and SQL expressions. |
 | Supported | Inner, left, right, cross, and subquery joins; `joinLateral()` and `leftJoinLateral()` | Lateral joins require Oracle 12c+. |
 | Supported | Limits, offsets, unions with limits/offsets, pagination, cursor pagination, chunking, and `groupLimit()` | Oracle 12c+ uses `OFFSET` / `FETCH`; older versions use row-number wrapping. |
 | Supported | `lockForUpdate()` and custom lock strings | `sharedLock()` is compiled as Oracle `FOR UPDATE`, so it takes an update lock rather than a shared lock. |
@@ -283,7 +288,6 @@ The tables below cover Laravel 13 builder operations whose behavior depends on t
 | Supported | `truncate()` and `OracleGrammar::cascadeOnTruncate()` | `TRUNCATE ... CASCADE` requires Oracle 12c+; the cascade flag is ignored on older versions. |
 | Supported | Oracle-specific `insertLob()` and `updateLob()` | Handles `BLOB` / `CLOB` values through OCI8 LOB bindings. |
 | Unsupported | `insertOrIgnoreReturning()` and `insertOrIgnoreUsing()` | No Oracle compiler is provided for these Laravel operations. |
-| Unsupported | `whereJsonOverlaps()`, `whereJsonDoesntOverlap()`, and their `orWhere...` variants | JSON overlap predicates are not implemented. |
 | Unsupported | `straightJoin()`, `straightJoinWhere()`, and `straightJoinSub()` | Straight joins are a MySQL-specific query hint. |
 | Unsupported | `useIndex()`, `forceIndex()`, and `ignoreIndex()` | Laravel's portable index-hint API has no Oracle compiler. Use an Oracle hint in a raw expression when needed. |
 | Unsupported | Vector helpers: `selectVectorDistance()`, `whereVectorSimilarTo()`, `whereVectorDistanceLessThan()`, and `orderByVectorDistance()` | Laravel currently restricts these helpers to PostgreSQL connections. |
