@@ -5,8 +5,11 @@ namespace Yajra\Oci8\Tests\Functional\Compatibility;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use PDO;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use RuntimeException;
+use Throwable;
 use Yajra\Oci8\Tests\TestCase;
 
 class JsonTest extends TestCase
@@ -169,6 +172,53 @@ class JsonTest extends TestCase
             ->get();
 
         $this->assertCount(2, $results);
+
+        $results = DB::table('json_test')
+            ->whereJsonContains('options', [])
+            ->get();
+
+        $this->assertCount(2, $results);
+    }
+
+    #[Test]
+    public function it_matches_json_array_values_longer_than_4000_bytes()
+    {
+        if (DB::connection()->getDriverName() === 'oracle' && DB::connection()->isVersionBelow('18c')) {
+            $this->markTestSkipped('Comparing JSON array strings longer than 4,000 bytes requires Oracle 18c or newer.');
+        }
+
+        $longValue = str_repeat('x', 5000);
+
+        DB::table('json_test')->insert([
+            'id' => 1,
+            'options' => json_encode([$longValue]),
+        ]);
+
+        DB::table('json_test')->insert([
+            'id' => 2,
+            'options' => json_encode(['short']),
+        ]);
+
+        DB::table('json_test')->insert([
+            'id' => 3,
+            'options' => json_encode([str_repeat('x', 4999).'y']),
+        ]);
+
+        $contains = DB::table('json_test')
+            ->whereJsonContains('options', $longValue)
+            ->get();
+
+        $this->assertEquals([1], $contains->pluck('id')->all());
+        $this->assertSame([$longValue], json_decode($contains->first()->options, true));
+
+        if (DB::connection()->getDriverName() !== 'pgsql') {
+            $overlaps = DB::table('json_test')
+                ->whereJsonOverlaps('options', [$longValue])
+                ->get();
+
+            $this->assertEquals([1], $overlaps->pluck('id')->all());
+            $this->assertSame([$longValue], json_decode($overlaps->first()->options, true));
+        }
     }
 
     #[Test]
@@ -347,6 +397,72 @@ class JsonTest extends TestCase
         $this->assertCount(1, $notOverlapping);
         $this->assertCount(2, $orOverlapping);
         $this->assertCount(0, $emptyOverlap);
+    }
+
+    #[Test]
+    public function it_matches_near_limit_strings_with_the_oracle_12c_overlap_grammar(): void
+    {
+        $connection = DB::connection();
+
+        if ($connection->getDriverName() !== 'oracle' || $connection->isVersionBelow('12c')) {
+            $this->markTestSkipped('This regression test requires Oracle 12c or newer.');
+        }
+
+        $strings = [1 => str_repeat('x', 3997), 2 => str_repeat('y', 4000), 3 => str_repeat('"', 2100)];
+        foreach ($strings as $id => $value) {
+            $connection->table('json_test')->insert(['id' => $id, 'options' => json_encode([$value])]);
+        }
+
+        $legacy = DB::connectUsing('oracle_legacy_json', array_replace($connection->getConfig(), [
+            'server_version' => '12c',
+        ]));
+
+        try {
+            foreach ($strings as $id => $value) {
+                $matches = $legacy->table('json_test')
+                    ->whereJsonOverlaps('options', [$value])
+                    ->pluck('id')
+                    ->all();
+                $nonMatches = $legacy->table('json_test')
+                    ->whereJsonDoesntOverlap('options', [$value])
+                    ->orderBy('id')
+                    ->pluck('id')
+                    ->all();
+
+                $this->assertEquals([$id], $matches);
+                $this->assertEquals(array_values(array_diff(array_keys($strings), [$id])), $nonMatches);
+            }
+        } finally {
+            DB::purge('oracle_legacy_json');
+        }
+    }
+
+    #[Test]
+    public function it_distinguishes_json_numbers_from_numeric_strings_in_overlaps(): void
+    {
+        $connection = DB::connection();
+
+        if ($connection->getDriverName() === 'pgsql') {
+            $this->markTestSkipped('Laravel does not support JSON overlap queries on PostgreSQL.');
+        }
+
+        if ($connection->getDriverName() === 'oracle' && $connection->isVersionBelow('12c')) {
+            $this->markTestSkipped('JSON overlap queries require Oracle 12c or newer.');
+        }
+
+        DB::table('json_test')->insert([
+            ['id' => 1, 'options' => '[1]'],
+            ['id' => 2, 'options' => '["1"]'],
+        ]);
+
+        foreach ([1 => 1, 2 => '1'] as $id => $value) {
+            $matches = DB::table('json_test')
+                ->whereJsonOverlaps('options', [$value])
+                ->pluck('id')
+                ->all();
+
+            $this->assertEquals([$id], $matches);
+        }
     }
 
     #[Test]
