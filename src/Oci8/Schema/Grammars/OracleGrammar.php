@@ -716,7 +716,7 @@ class OracleGrammar extends Grammar
 
     /**
      * Oracle Spatial is optional. Qualify its view so a local table cannot shadow the public synonym.
-     * The bulk drop uses unqualified names, so its session must also be in the connected user's schema.
+     * The bulk drop checks for metadata only in the connected user's schema.
      */
     private function hasSpatialMetadata(?string $table = null): bool
     {

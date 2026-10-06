@@ -500,7 +500,6 @@ class Oci8SchemaGrammarTest extends TestCase
             ->shouldReceive('getTablePrefix')->andReturn($prefix)
             ->shouldReceive('getMaxLength')->andReturn($maxLength)
             ->shouldReceive('getSchemaPrefix')->andReturn($schemaPrefix)
-            ->shouldReceive('getSchema')->andReturn($schemaPrefix ?: 'TEST_SCHEMA')
             ->shouldReceive('isVersionAboveOrEqual')->andReturnUsing(fn ($version) => version_compare($version, $serverVersion, '<='))
             ->shouldReceive('isMaria')->andReturn(false)
             ->getMock();
@@ -659,6 +658,7 @@ class Oci8SchemaGrammarTest extends TestCase
         $connection = m::mock(Connection::class);
         $connection->shouldReceive('getSchemaGrammar')->once()->andReturn($grammar);
         $connection->shouldReceive('getSchema')->times(6)->andReturn('REPORTING');
+        $preferences->shouldReceive('checkIfCtxsysIsEnabled')->once()->andReturnTrue();
         $preferences->shouldReceive('dropAllPreferences')->once();
         $grammar->shouldReceive('compileDropAllTables')->once()->with('REPORTING')->andReturn('drop tables');
         $grammar->shouldReceive('compileDropAllViews')->once()->with('REPORTING')->andReturn('drop views');
