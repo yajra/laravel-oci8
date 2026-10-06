@@ -97,8 +97,8 @@ class OracleBuilder extends Builder
         }
         parent::drop($table);
     }
-    /**
 
+    /**
      * Drop all tables from the database.
      */
     public function dropAllTables(): void
