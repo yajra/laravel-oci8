@@ -239,7 +239,7 @@ jobs:
           elif [ "${{ matrix.oracle }}" = "23ai" ]; then
             SERVER_VERSION=23ai SERVICE_NAME=myatp DATABASE=myatp_low vendor/bin/phpunit --coverage-php "$COVERAGE_FILE" --display-all-issues --testdox-summary
           elif [ "${{ matrix.oracle }}" = "21c" ]; then
-            SERVER_VERSION=12c SERVICE_NAME=XEPDB1 DATABASE=XEPDB1 vendor/bin/phpunit --coverage-php "$COVERAGE_FILE" --display-all-issues --testdox-summary
+            SERVER_VERSION=21c SERVICE_NAME=XEPDB1 DATABASE=XEPDB1 vendor/bin/phpunit --coverage-php "$COVERAGE_FILE" --display-all-issues --testdox-summary
           elif [ "${{ matrix.oracle }}" = "26ai" ]; then
             SERVER_VERSION=26ai SERVICE_NAME=FREEPDB1 DATABASE=FREEPDB1 vendor/bin/phpunit --coverage-php "$COVERAGE_FILE" --display-all-issues --testdox-summary
           else
