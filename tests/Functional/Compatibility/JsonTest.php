@@ -181,6 +181,32 @@ class JsonTest extends TestCase
     }
 
     #[Test]
+    public function it_preserves_scalar_types_and_requires_all_values_for_json_containment(): void
+    {
+        $connection = DB::connection();
+
+        if ($connection->getDriverName() === 'oracle' && $connection->isVersionBelow('12c')) {
+            $this->markTestSkipped('JSON containment requires Oracle 12c or newer.');
+        }
+
+        $connection->table('json_test')->insert([
+            ['id' => 1, 'options' => '[1]'],
+            ['id' => 2, 'options' => '["1"]'],
+            ['id' => 3, 'options' => '[1,"1"]'],
+        ]);
+
+        foreach ([[[1], [1, 3]], [['1'], [2, 3]], [[1, '1'], [3]]] as [$values, $ids]) {
+            $matches = $connection->table('json_test')
+                ->whereJsonContains('options', $values)
+                ->orderBy('id')
+                ->pluck('id')
+                ->all();
+
+            $this->assertEquals($ids, $matches);
+        }
+    }
+
+    #[Test]
     public function it_matches_json_array_values_longer_than_4000_bytes()
     {
         if (DB::connection()->getDriverName() === 'oracle' && DB::connection()->isVersionBelow('18c')) {
