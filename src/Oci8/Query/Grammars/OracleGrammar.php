@@ -1313,24 +1313,11 @@ class OracleGrammar extends Grammar
             return '(1 = 1)';
         }
 
-        $supportsClob = $this->connection->isVersionAboveOrEqual('18c');
-        $columns = $supportsClob ? "value CLOB PATH '$'" : "value VARCHAR2(4000) PATH '$'";
-        $jsonTable = $this->compileJsonArrayTable($column, $columns);
-        $conditions = array_map(function ($value) use ($jsonTable, $supportsClob) {
-            $parameter = $this->parameter($value);
-            $boundAsClob = is_string($value) && strlen($value) > 3999;
-
-            if ($supportsClob) {
-                $parameter = $boundAsClob ? $parameter : 'TO_CLOB('.$parameter.')';
-                $comparison = 'DBMS_LOB.COMPARE(jt.value, '.$parameter.') = 0';
-            } elseif ($boundAsClob) {
-                $comparison = 'DBMS_LOB.COMPARE(TO_CLOB(jt.value), '.$parameter.') = 0';
-            } else {
-                $comparison = 'jt.value = '.$parameter;
-            }
-
-            return 'EXISTS (SELECT 1 FROM '.$jsonTable.' jt WHERE '.$comparison.')';
-        }, $values);
+        [$jsonTable, $comparisons] = $this->compileJsonArrayComparisons($column, $values);
+        $conditions = array_map(
+            fn ($comparison) => 'EXISTS (SELECT 1 FROM '.$jsonTable.' jt WHERE '.$comparison.')',
+            $comparisons
+        );
 
         if (count($conditions) === 1) {
             return $conditions[0];
@@ -1370,10 +1357,20 @@ class OracleGrammar extends Grammar
             return '(1 = 0)';
         }
 
+        [$jsonTable, $conditions] = $this->compileJsonArrayComparisons($column, $values);
+
+        return 'EXISTS (SELECT 1 FROM '.$jsonTable.' jt WHERE '.implode(' OR ', $conditions).')';
+    }
+
+    /**
+     * Build a JSON array projection and type-aware comparisons for its elements.
+     */
+    protected function compileJsonArrayComparisons(string $column, array $values): array
+    {
         $values = array_map(enum_value(...), $values);
 
         $supportsClob = $this->connection->isVersionAboveOrEqual('18c');
-        $conditions = array_map(fn ($value) => $this->compileJsonOverlapComparison($value, $supportsClob), $values);
+        $conditions = array_map(fn ($value) => $this->compileJsonScalarComparison($value, $supportsClob), $values);
         $columns = $supportsClob
             ? "value CLOB PATH '$', value_type VARCHAR2(7) PATH '$.type()'"
             : "value VARCHAR2(4000) PATH '$', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH '$'";
@@ -1382,13 +1379,13 @@ class OracleGrammar extends Grammar
             $columns .= ", number_value NUMBER PATH '$'";
         }
 
-        return 'EXISTS (SELECT 1 FROM '.$this->compileJsonArrayTable($column, $columns).' jt WHERE '.implode(' OR ', $conditions).')';
+        return [$this->compileJsonArrayTable($column, $columns), $conditions];
     }
 
-    protected function compileJsonOverlapComparison(mixed $value, bool $supportsClob): string
+    protected function compileJsonScalarComparison(mixed $value, bool $supportsClob): string
     {
         if ($value !== null && ! is_scalar($value) && ! $this->isExpression($value)) {
-            throw new InvalidArgumentException('Oracle JSON overlap queries only support scalar values, null, and SQL expressions.');
+            throw new InvalidArgumentException('Oracle JSON array comparisons only support scalar values, null, and SQL expressions.');
         }
 
         $parameter = $this->parameter($value);
