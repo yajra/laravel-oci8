@@ -1403,6 +1403,27 @@ class OracleGrammar extends Grammar
     }
 
     /**
+     * Compile a vector distance expression for the given column.
+     *
+     * Cosine distance, as on PostgreSQL and MariaDB: `whereVectorSimilarTo()` turns a similarity into
+     * the distance `1 - similarity`. The query vector is bound as its JSON text.
+     *
+     * @param  string  $column
+     */
+    public function compileVectorDistanceExpression($column): string
+    {
+        return "vector_distance({$this->wrap($column)}, to_vector(?), cosine)";
+    }
+
+    /**
+     * Determine if the grammar supports vector distance queries: Oracle has vectors from 23ai.
+     */
+    public function supportsVectorDistance(): bool
+    {
+        return $this->connection->isVersionAboveOrEqual('23ai');
+    }
+
+    /**
      * Reorder joins only when needed:
      * - If current order already satisfies dependencies, return as-is.
      * - Otherwise, perform a stable dependency-aware topological sort.

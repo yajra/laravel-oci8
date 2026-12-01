@@ -1045,6 +1045,109 @@ class OracleGrammar extends Grammar
     }
 
     /**
+     * Create the column definition for a spatial geometry type.
+     *
+     * Oracle stores every geometry in MDSYS.SDO_GEOMETRY: the subtype is not part of the column type,
+     * and the SRID belongs to each value and to the spatial metadata written by compileSpatialIndex().
+     */
+    protected function typeGeometry(Fluent $column): string
+    {
+        return 'mdsys.sdo_geometry';
+    }
+
+    /**
+     * Create the column definition for a spatial geography type.
+     */
+    protected function typeGeography(Fluent $column): string
+    {
+        return $this->typeGeometry($column);
+    }
+
+    /**
+     * Create the column definition for a vector type.
+     *
+     * @throws LogicException
+     */
+    protected function typeVector(Fluent $column): string
+    {
+        if (! $this->connection->isVersionAboveOrEqual('23ai')) {
+            throw new LogicException('The vector type requires Oracle 23ai or newer.');
+        }
+
+        return isset($column->dimensions) && $column->dimensions !== ''
+            ? "vector({$column->dimensions})"
+            : 'vector';
+    }
+
+    /**
+     * Compile a spatial index key command.
+     *
+     * Oracle refuses a spatial index on a column without an entry in USER_SDO_GEOM_METADATA, so the
+     * entry is written first. Its SRID comes from the column definition in the same blueprint (none
+     * when the column was created elsewhere); a geodetic SRID gets longitude/latitude bounds with a
+     * tolerance in metres, any other SRID or none gets Cartesian bounds.
+     *
+     * @throws LogicException
+     */
+    public function compileSpatialIndex(Blueprint $blueprint, Fluent $command): string
+    {
+        if (count($command->columns) !== 1) {
+            throw new LogicException('An Oracle spatial index covers exactly one column.');
+        }
+
+        $column = $command->columns[0];
+        $definition = collect($blueprint->getColumns())->first(
+            fn (Fluent $added) => $added->name === $column
+        );
+        $srid = isset($definition->srid) && (int) $definition->srid > 0 ? (int) $definition->srid : null;
+
+        $metadataTable = $this->quoteString(Str::upper($this->connection->getTablePrefix().$blueprint->getTable()));
+        $metadataColumn = $this->quoteString(Str::upper($column));
+        $sridValue = $srid ?? 'null';
+        $geodeticProbe = $srid === null
+            ? ''
+            : "select count(*) into geodetic from mdsys.cs_srs where srid = {$srid} and wktext like 'GEOGCS%';";
+        $indexType = $this->connection->isVersionAboveOrEqual('12cR2') ? 'mdsys.spatial_index_v2' : 'mdsys.spatial_index';
+        $createIndex = 'create index '.$this->wrap($command->index).' on '.$this->wrapTable($blueprint)
+            .' ( '.$this->wrap($column).' ) indextype is '.$indexType;
+
+        return "declare
+            geodetic number := 0;
+        begin
+            {$geodeticProbe}
+            delete from user_sdo_geom_metadata where table_name = {$metadataTable} and column_name = {$metadataColumn};
+            insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values (
+                {$metadataTable},
+                {$metadataColumn},
+                case when geodetic > 0
+                    then mdsys.sdo_dim_array(mdsys.sdo_dim_element('LONG', -180, 180, 0.05), mdsys.sdo_dim_element('LAT', -90, 90, 0.05))
+                    else mdsys.sdo_dim_array(mdsys.sdo_dim_element('X', -1000000000, 1000000000, 0.005), mdsys.sdo_dim_element('Y', -1000000000, 1000000000, 0.005))
+                end,
+                {$sridValue}
+            );
+            execute immediate {$this->quoteString($createIndex)};
+        end;";
+    }
+
+    /**
+     * Compile a vector index key command.
+     *
+     * An IVF index (neighbor partitions), which needs no vector memory pool, on cosine distance as
+     * Laravel's vector queries use.
+     *
+     * @throws LogicException
+     */
+    public function compileVectorIndex(Blueprint $blueprint, Fluent $command): string
+    {
+        if (! $this->connection->isVersionAboveOrEqual('23ai')) {
+            throw new LogicException('Vector indexes require Oracle 23ai or newer.');
+        }
+
+        return 'create vector index '.$this->wrap($command->index).' on '.$this->wrapTable($blueprint)
+            .' ( '.$this->columnize($command->columns).' ) organization neighbor partitions distance cosine';
+    }
+
+    /**
      * Get the SQL for a nullable column modifier.
      */
     protected function modifyNullable(Blueprint $blueprint, Fluent $column, ?bool $currentNullable = null): string

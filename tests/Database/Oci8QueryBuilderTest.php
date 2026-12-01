@@ -4174,6 +4174,27 @@ class Oci8QueryBuilderTest extends TestCase
         return new Builder(m::mock(ConnectionInterface::class), $grammar, $processor);
     }
 
+    public function test_where_vector_similar_to_uses_cosine_vector_distance()
+    {
+        $builder = $this->getBuilder(serverVersion: '23ai');
+        $builder->select('*')->from('documents')->whereVectorSimilarTo('embedding', [0.1, 0.2], 0.8);
+
+        $this->assertSame(
+            'select * from "DOCUMENTS" where vector_distance("EMBEDDING", to_vector(?), cosine) <= ? order by vector_distance("EMBEDDING", to_vector(?), cosine) asc',
+            $builder->toSql()
+        );
+        $this->assertEqualsWithDelta(['[0.1,0.2]', 0.2, '[0.1,0.2]'], $builder->getBindings(), 1e-9);
+    }
+
+    public function test_vector_distance_queries_require_oracle_23ai()
+    {
+        $builder = $this->getBuilder(serverVersion: '21c');
+
+        $this->expectException(RuntimeException::class);
+
+        $builder->select('*')->from('documents')->whereVectorDistanceLessThan('embedding', [0.1, 0.2], 0.3);
+    }
+
     public function test_order_by_not_duplicated_with_lock()
     {
         $builder = $this->getBuilder();
