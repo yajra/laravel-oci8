@@ -36,11 +36,12 @@ class FullTextDropTest extends TestCase
         Schema::create('fulltext_articles', function (Blueprint $table): void {
             $table->id();
             $table->string('title');
-            $table->fullText('title');
+            // Oracle Text on 11g caps index names at 25 bytes (DRG-11439).
+            $table->fullText('title', 'fta_title');
         });
 
         $this->assertSame(0, (int) DB::selectOne(
-            "select count(*) as preferences from ctx_user_preferences where pre_name like 'FULLTEXT_ARTICLES%'"
+            "select count(*) as preferences from ctx_user_preferences where pre_name like 'FTA%'"
         )->preferences);
 
         Schema::dropIfExists('fulltext_articles');
