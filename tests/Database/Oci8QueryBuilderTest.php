@@ -4186,6 +4186,17 @@ class Oci8QueryBuilderTest extends TestCase
         $this->assertEqualsWithDelta(['[0.1,0.2]', 0.2, '[0.1,0.2]'], $builder->getBindings(), 1e-9);
     }
 
+    public function test_select_vector_distance()
+    {
+        $builder = $this->getBuilder(serverVersion: '23ai');
+        $builder->select('id')->from('documents')->selectVectorDistance('embedding', [0.1, 0.2], 'distance');
+
+        $this->assertSame(
+            'select "ID", vector_distance("EMBEDDING", to_vector(?), cosine) as "DISTANCE" from "DOCUMENTS"',
+            $builder->toSql()
+        );
+    }
+
     public function test_vector_distance_queries_require_oracle_23ai()
     {
         $builder = $this->getBuilder(serverVersion: '21c');

@@ -256,7 +256,9 @@ The tables below cover Laravel 13 builder operations whose behavior depends on t
 | Supported | Schema dump and load | `schema:dump` uses the Oracle `exp` and `imp` command-line tools, which must be installed and available on `PATH`. |
 | Unsupported | `createDatabase()` and `dropDatabaseIfExists()` | Oracle databases cannot be created or dropped through Laravel's schema builder. |
 | Unsupported | `ensureExtensionExists()` and `ensureVectorExtensionExists()` | Laravel implements extensions only for PostgreSQL. |
-| Unsupported | `set()`, `geometry()`, `geography()`, `computed()`, `vector()`, `tsvector()`, `spatialIndex()`, and `vectorIndex()` | `dropSpatialIndex()` is supported for an existing spatial index. |
+| Supported | Spatial columns and indexes: `geometry()`, `geography()`, and `spatialIndex()` | Columns are `MDSYS.SDO_GEOMETRY`. `spatialIndex()` covers one column: it first registers it in `USER_SDO_GEOM_METADATA` with the SRID of the column defined in the same blueprint (none otherwise; geodetic SRIDs get longitude/latitude bounds) and then creates a `SPATIAL_INDEX_V2` (`SPATIAL_INDEX` before 12cR2). PHP's OCI8 cannot fetch an `SDO_GEOMETRY`: select it through `SDO_UTIL.TO_WKTGEOMETRY()` and similar functions. |
+| Supported | Vector columns and indexes: `vector()` and `vectorIndex()` | Require Oracle 23ai+. `vector()` without dimensions creates a flexible `VECTOR`. `vectorIndex()` creates an IVF index (`ORGANIZATION NEIGHBOR PARTITIONS`) on cosine distance. |
+| Unsupported | `set()`, `computed()`, and `tsvector()` | |
 | Unsupported | `timeTz()` | Oracle has no standalone `TIME WITH TIME ZONE` column mapping in this driver. |
 | Unsupported | Changing a `virtualAs()` expression | Oracle generated expressions can be created, but this driver does not modify them in place. |
 | No-op | Table options: `engine()`, `innoDb()`, `charset()`, and table-level `collation()` | These options do not affect Oracle `CREATE TABLE` SQL. Column-level `collation()` is supported. |
@@ -282,11 +284,11 @@ The tables below cover Laravel 13 builder operations whose behavior depends on t
 | Supported | `delete()` and joined deletes | Joined deletes depend on Oracle's key-preserved join-view rules. |
 | Supported | `truncate()` and `OracleGrammar::cascadeOnTruncate()` | `TRUNCATE ... CASCADE` requires Oracle 12c+; the cascade flag is ignored on older versions. |
 | Supported | Oracle-specific `insertLob()` and `updateLob()` | Handles `BLOB` / `CLOB` values through OCI8 LOB bindings. |
+| Supported | Vector helpers: `selectVectorDistance()`, `whereVectorSimilarTo()`, `whereVectorDistanceLessThan()`, and `orderByVectorDistance()` | Require Oracle 23ai+. Compiled to `VECTOR_DISTANCE(column, TO_VECTOR(?), COSINE)`, the cosine distance Laravel uses on PostgreSQL and MariaDB; the query vector is bound as JSON text. |
 | Unsupported | `insertOrIgnoreReturning()` and `insertOrIgnoreUsing()` | No Oracle compiler is provided for these Laravel operations. |
 | Unsupported | `whereJsonOverlaps()`, `whereJsonDoesntOverlap()`, and their `orWhere...` variants | JSON overlap predicates are not implemented. |
 | Unsupported | `straightJoin()`, `straightJoinWhere()`, and `straightJoinSub()` | Straight joins are a MySQL-specific query hint. |
 | Unsupported | `useIndex()`, `forceIndex()`, and `ignoreIndex()` | Laravel's portable index-hint API has no Oracle compiler. Use an Oracle hint in a raw expression when needed. |
-| Unsupported | Vector helpers: `selectVectorDistance()`, `whereVectorSimilarTo()`, `whereVectorDistanceLessThan()`, and `orderByVectorDistance()` | Laravel currently restricts these helpers to PostgreSQL connections. |
 | No-op | `timeout()` | The timeout value is stored on the builder but is not compiled into Oracle SQL. |
 | No-op | The column list passed to `distinct(...)` | Oracle SQL applies `DISTINCT` to the complete selected row; the distinct-on column list is ignored. |
 | No-op | `orderBy()`, `limit()`, and `offset()` on non-joined `update()`, on `updateFrom()`, or on `delete()` | These clauses are not included in those Oracle mutation statements. A joined `update()` applies them inside its `ROWID` subquery. |
