@@ -81,15 +81,25 @@ class OraclePreferences
 
     /**
      * Drop preferences by specified table.
+     *
+     * The preference name is derived from each Oracle Text index of the table, so only names that
+     * exist in CTX_USER_PREFERENCES are dropped: a CONTEXT index created without a preference (by
+     * hand, or by a single-column fullText()) has none, and dropping a missing one fails. With no
+     * preference to drop, CTX_DDL is never called, so the table can be dropped by a user without
+     * the CTXAPP role.
      */
     public function dropPreferencesByTable(string $table): void
     {
         $sqlDropPreferencesByTable = "BEGIN
-                FOR c IN (select distinct (substr(cui.idx_name, 1, instr(cui.idx_name, '_', -1, 1) - 1) || '_preference') preference
+                FOR c IN (select p.pre_name preference
                         from
-                            ctxsys.ctx_user_indexes cui
+                            ctx_user_preferences p
                         where
-                            cui.idx_table = ?) LOOP
+                            p.pre_name in (
+                                select distinct upper(substr(cui.idx_name, 1, instr(cui.idx_name, '_', -1, 1) - 1) || '_preference')
+                                from ctxsys.ctx_user_indexes cui
+                                where cui.idx_table = ?
+                            )) LOOP
                     EXECUTE IMMEDIATE 'BEGIN ctx_ddl.drop_preference(:preference); END;'
                     USING c.preference;
                 END LOOP;

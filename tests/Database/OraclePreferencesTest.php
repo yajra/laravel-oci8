@@ -89,11 +89,15 @@ class OraclePreferencesTest extends TestCase
         $oraclePreferences = new OraclePreferences($connection);
 
         $expected = "BEGIN
-                FOR c IN (select distinct (substr(cui.idx_name, 1, instr(cui.idx_name, '_', -1, 1) - 1) || '_preference') preference
+                FOR c IN (select p.pre_name preference
                         from
-                            ctxsys.ctx_user_indexes cui
+                            ctx_user_preferences p
                         where
-                            cui.idx_table = ?) LOOP
+                            p.pre_name in (
+                                select distinct upper(substr(cui.idx_name, 1, instr(cui.idx_name, '_', -1, 1) - 1) || '_preference')
+                                from ctxsys.ctx_user_indexes cui
+                                where cui.idx_table = ?
+                            )) LOOP
                     EXECUTE IMMEDIATE 'BEGIN ctx_ddl.drop_preference(:preference); END;'
                     USING c.preference;
                 END LOOP;
