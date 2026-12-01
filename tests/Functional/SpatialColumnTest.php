@@ -60,7 +60,7 @@ class SpatialColumnTest extends TestCase
     }
 
     #[Test]
-    public function a_spatial_column_is_read_through_sdo_util(): void
+    public function a_spatial_point_is_read_through_its_attributes(): void
     {
         Schema::create('spatial_places', function (Blueprint $table): void {
             $table->id();
@@ -72,9 +72,10 @@ class SpatialColumnTest extends TestCase
             "insert into spatial_places (name, location) values ('Milano', mdsys.sdo_geometry(2001, 4326, mdsys.sdo_point_type(9.19, 45.4642, null), null, null))"
         );
 
-        // OCI8 cannot fetch an object type (ORA-00932): read the geometry as text instead.
-        $wkt = DB::table('spatial_places')->selectRaw('sdo_util.to_wktgeometry(location) as wkt')->value('wkt');
+        // OCI8 cannot fetch an object type (ORA-00932): read the point through its scalar attributes instead.
+        $point = DB::selectOne('select p.location.sdo_point.x as longitude, p.location.sdo_point.y as latitude from spatial_places p');
 
-        $this->assertSame('POINT (9.19 45.4642)', $wkt);
+        $this->assertEqualsWithDelta(9.19, (float) $point->longitude, 1e-9);
+        $this->assertEqualsWithDelta(45.4642, (float) $point->latitude, 1e-9);
     }
 }
