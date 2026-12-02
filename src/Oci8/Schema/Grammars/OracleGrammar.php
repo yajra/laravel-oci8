@@ -1087,12 +1087,25 @@ class OracleGrammar extends Grammar
      * when the column was created elsewhere); a geodetic SRID gets longitude/latitude bounds with a
      * tolerance in metres, any other SRID or none gets Cartesian bounds.
      *
+     * The metadata belongs to the table's owner, and Oracle lets only the owner write it (ALL_SDO_GEOM_METADATA
+     * takes no inserts), so a `prefix_schema` naming another schema is refused here rather than by Oracle
+     * halfway through the index creation.
+     *
      * @throws LogicException
      */
     public function compileSpatialIndex(Blueprint $blueprint, Fluent $command): string
     {
         if (count($command->columns) !== 1) {
             throw new LogicException('An Oracle spatial index covers exactly one column.');
+        }
+
+        $owner = Str::upper((string) $this->connection->getSchemaPrefix());
+
+        if ($owner !== '' && $owner !== Str::upper((string) $this->connection->getConfig('username'))) {
+            throw new LogicException(
+                "A spatial index on a table of schema {$owner} needs that schema's own USER_SDO_GEOM_METADATA, "
+                .'which only its owner can write. Create the spatial index while connected as the owner.'
+            );
         }
 
         $column = $command->columns[0];

@@ -263,6 +263,32 @@ class Oci8SchemaGrammarTest extends TestCase
         $this->assertStringContainsString("indextype is mdsys.spatial_index'", $plsql);
     }
 
+    public function test_spatial_index_refuses_a_table_of_another_schema(): void
+    {
+        $connection = $this->getConnection(schemaPrefix: 'reporting', serverVersion: '19c');
+        $connection->shouldReceive('getConfig')->with('username')->andReturn('laravel_oci8');
+        $blueprint = new Blueprint($connection, 'places');
+        $blueprint->spatialIndex('location', 'places_location_spx');
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('A spatial index on a table of schema REPORTING needs that schema\'s own USER_SDO_GEOM_METADATA');
+
+        $blueprint->toSql();
+    }
+
+    public function test_spatial_index_accepts_the_connected_user_as_schema_prefix(): void
+    {
+        $connection = $this->getConnection(schemaPrefix: 'Laravel_Oci8', serverVersion: '19c');
+        $connection->shouldReceive('getConfig')->with('username')->andReturn('laravel_oci8');
+        $blueprint = new Blueprint($connection, 'places');
+        $blueprint->spatialIndex('location', 'places_location_spx');
+
+        $plsql = preg_replace('/\s+/', ' ', $blueprint->toSql()[0]);
+
+        $this->assertStringContainsString("table_name = 'PLACES' and column_name = 'LOCATION'", $plsql);
+        $this->assertStringContainsString('on "LARAVEL_OCI8"."PLACES" ( "LOCATION" )', $plsql);
+    }
+
     public function test_spatial_index_covers_one_column(): void
     {
         $blueprint = new Blueprint($this->getConnection(serverVersion: '19c'), 'places');
