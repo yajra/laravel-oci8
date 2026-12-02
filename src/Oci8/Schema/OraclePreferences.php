@@ -10,6 +10,11 @@ use Yajra\Oci8\Oci8Connection;
  */
 class OraclePreferences
 {
+    /**
+     * Oracle Text refuses a preference name over 30 characters (DRG-10706), on every version.
+     */
+    public const MAX_PREFERENCE_NAME_LENGTH = 30;
+
     protected array $columns = [];
 
     protected array $preferenceName = [];
@@ -63,9 +68,31 @@ class OraclePreferences
         foreach ($blueprint->getCommands() as $value) {
             if ($value['name'] === 'fulltext' && count($value['columns']) > 1) {
                 $this->columns[] = $value['columns'];
-                $this->preferenceName[] = $value['index'].'_preference';
+                $this->preferenceName[] = static::preferenceName($value['index']);
             }
         }
+    }
+
+    /**
+     * The name of the preference of a multi-column full-text index.
+     *
+     * `<index>_preference` while it fits Oracle Text's 30 characters, so existing preferences keep their
+     * name. A longer one keeps the first characters of the index and adds a hash of the whole index name,
+     * so two long indexes sharing a prefix still get distinct preferences. The hash is taken on the upper-
+     * cased name: the index is created quoted in upper case, and dropping reads it back from the dictionary.
+     */
+    public static function preferenceName(string $indexName): string
+    {
+        $name = $indexName.'_preference';
+
+        if (strlen($name) <= self::MAX_PREFERENCE_NAME_LENGTH) {
+            return $name;
+        }
+
+        $hash = hash('crc32b', strtoupper($indexName));
+        $prefixLength = self::MAX_PREFERENCE_NAME_LENGTH - strlen('_preference') - strlen($hash) - 1;
+
+        return substr($indexName, 0, $prefixLength).'_'.$hash.'_preference';
     }
 
     /**
@@ -82,32 +109,37 @@ class OraclePreferences
     /**
      * Drop preferences by specified table.
      *
-     * The preference name is derived from each Oracle Text index of the table, so only names that
-     * exist in CTX_USER_PREFERENCES are dropped: a CONTEXT index created without a preference (by
+     * The preference of a multi-column index is named after the index without its `_<n>` suffix (see
+     * preferenceName()), so the names are derived from the Oracle Text indexes of the table, and only those
+     * that exist in CTX_USER_PREFERENCES are dropped: a CONTEXT index created without a preference (by
      * hand, or by a single-column fullText()) has none, and dropping a missing one fails. With no
      * preference to drop, CTX_DDL is never called, so the table can be dropped by a user without
      * the CTXAPP role.
      */
     public function dropPreferencesByTable(string $table): void
     {
-        $sqlDropPreferencesByTable = "BEGIN
-                FOR c IN (select p.pre_name preference
-                        from
-                            ctx_user_preferences p
-                        where
-                            p.pre_name in (
-                                select distinct upper(substr(cui.idx_name, 1, instr(cui.idx_name, '_', -1, 1) - 1) || '_preference')
-                                from ctxsys.ctx_user_indexes cui
-                                where cui.idx_table = ?
-                            )) LOOP
-                    EXECUTE IMMEDIATE 'BEGIN ctx_ddl.drop_preference(:preference); END;'
-                    USING c.preference;
-                END LOOP;
-            END;";
+        $indexes = $this->connection->select(
+            "select distinct substr(idx_name, 1, instr(idx_name, '_', -1, 1) - 1) as base from ctxsys.ctx_user_indexes where idx_table = ?",
+            [strtoupper($table)]
+        );
 
-        $this->connection->statement($sqlDropPreferencesByTable, [
-            strtoupper($table),
-        ]);
+        $names = array_values(array_unique(array_map(
+            fn ($index) => strtoupper(static::preferenceName((string) $index->base)),
+            array_filter($indexes, fn ($index) => (string) ($index->base ?? '') !== '')
+        )));
+
+        if ($names === []) {
+            return;
+        }
+
+        $existing = $this->connection->select(
+            'select pre_name from ctx_user_preferences where pre_name in ('.implode(', ', array_fill(0, count($names), '?')).')',
+            $names
+        );
+
+        foreach ($existing as $preference) {
+            $this->connection->statement('BEGIN ctx_ddl.drop_preference(?); END;', [$preference->pre_name]);
+        }
     }
 
     /**

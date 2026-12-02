@@ -83,34 +83,68 @@ class OraclePreferencesTest extends TestCase
         $oraclePreferences->createPreferences($blueprint);
     }
 
-    public function test_drop_all_preferences_by_table()
+    public function test_drop_preferences_by_table_drops_only_existing_derived_names()
+    {
+        $connection = $this->getConnection();
+        $oraclePreferences = new OraclePreferences($connection);
+        $longName = strtoupper(OraclePreferences::preferenceName('ARTICLES_TEXT_SEARCH'));
+
+        $connection->shouldReceive('select')
+            ->once()
+            ->with(m::pattern('/from ctxsys\.ctx_user_indexes where idx_table = \?/'), ['USERS'])
+            ->andReturn([(object) ['base' => 'NAME'], (object) ['base' => 'ARTICLES_TEXT_SEARCH'], (object) ['base' => null]]);
+        $connection->shouldReceive('select')
+            ->once()
+            ->with('select pre_name from ctx_user_preferences where pre_name in (?, ?)', ['NAME_PREFERENCE', $longName])
+            ->andReturn([(object) ['pre_name' => $longName]]);
+        $connection->shouldReceive('statement')
+            ->once()
+            ->with('BEGIN ctx_ddl.drop_preference(?); END;', [$longName]);
+
+        $oraclePreferences->dropPreferencesByTable('users');
+    }
+
+    public function test_drop_preferences_by_table_never_calls_ctx_ddl_without_a_preference()
     {
         $connection = $this->getConnection();
         $oraclePreferences = new OraclePreferences($connection);
 
-        $expected = "BEGIN
-                FOR c IN (select p.pre_name preference
-                        from
-                            ctx_user_preferences p
-                        where
-                            p.pre_name in (
-                                select distinct upper(substr(cui.idx_name, 1, instr(cui.idx_name, '_', -1, 1) - 1) || '_preference')
-                                from ctxsys.ctx_user_indexes cui
-                                where cui.idx_table = ?
-                            )) LOOP
-                    EXECUTE IMMEDIATE 'BEGIN ctx_ddl.drop_preference(:preference); END;'
-                    USING c.preference;
-                END LOOP;
-            END;";
+        $connection->shouldReceive('select')->once()->andReturn([(object) ['base' => 'FTA']]);
+        $connection->shouldReceive('select')->once()->andReturn([]);
+        $connection->shouldNotReceive('statement');
+
+        $oraclePreferences->dropPreferencesByTable('users');
+    }
+
+    public function test_preference_name_keeps_short_names_and_fits_long_ones_in_30_characters()
+    {
+        $long = OraclePreferences::preferenceName('articles_text_search');
+
+        $this->assertSame('name_preference', OraclePreferences::preferenceName('name'));
+        $this->assertSame(30, strlen($long));
+        $this->assertStringStartsWith('articles_t_', $long);
+        $this->assertStringEndsWith('_preference', $long);
+        $this->assertSame(strtoupper($long), strtoupper(OraclePreferences::preferenceName('ARTICLES_TEXT_SEARCH')));
+        $this->assertNotSame($long, OraclePreferences::preferenceName('articles_text_searches'));
+    }
+
+    public function test_create_preferences_uses_the_shortened_name()
+    {
+        $connection = $this->getConnection();
+        $oraclePreferences = new OraclePreferences($connection);
+        $name = OraclePreferences::preferenceName('articles_text_search');
+
+        $blueprint = new Blueprint($connection, 'articles');
+        $blueprint->fullText(['title', 'body'], 'articles_text_search');
 
         $connection->shouldReceive('statement')
             ->once()
-            ->andReturnUsing(function ($sql, $bindings) use ($expected) {
-                $this->assertSame($expected, $sql);
-                $this->assertSame(['USERS'], $bindings);
+            ->andReturnUsing(function ($sql) use ($name) {
+                $this->assertStringContainsString("ctx_ddl.create_preference('{$name}', 'MULTI_COLUMN_DATASTORE');", $sql);
+                $this->assertStringContainsString("ctx_ddl.set_attribute('{$name}', 'COLUMNS',", $sql);
             });
 
-        $oraclePreferences->dropPreferencesByTable('users');
+        $oraclePreferences->createPreferences($blueprint);
     }
 
     public function test_drop_all_preferences()

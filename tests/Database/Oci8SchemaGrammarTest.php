@@ -11,6 +11,7 @@ use Yajra\Oci8\Query\Processors\OracleProcessor;
 use Yajra\Oci8\Schema\Grammars\OracleGrammar;
 use Yajra\Oci8\Schema\OracleBlueprint as Blueprint;
 use Yajra\Oci8\Schema\OracleBuilder;
+use Yajra\Oci8\Schema\OraclePreferences;
 
 class Oci8SchemaGrammarTest extends TestCase
 {
@@ -195,6 +196,18 @@ class Oci8SchemaGrammarTest extends TestCase
         $this->expectExceptionMessage('Invisible columns require Oracle 12c or newer.');
 
         $blueprint->toSql();
+    }
+
+    public function test_full_text_index_names_a_long_preference_within_30_characters(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(), 'articles');
+        $blueprint->fullText(['title', 'body'], 'articles_text_search');
+        $preference = OraclePreferences::preferenceName('articles_text_search');
+
+        $sql = $blueprint->toSql()[0];
+
+        $this->assertSame(30, strlen($preference));
+        $this->assertSame(2, substr_count($sql, "datastore {$preference} sync(on commit)"));
     }
 
     protected function getConnection(
