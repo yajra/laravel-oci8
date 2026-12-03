@@ -60,6 +60,78 @@ class SpatialColumnTest extends TestCase
     }
 
     #[Test]
+    public function a_spatial_index_in_a_later_migration_keeps_the_existing_metadata(): void
+    {
+        Schema::create('spatial_places', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name');
+            $table->geography('location', 'point', 4326)->nullable();
+        });
+
+        DB::statement(
+            "insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values ('SPATIAL_PLACES', 'LOCATION', mdsys.sdo_dim_array(mdsys.sdo_dim_element('LONG', -180, 180, 0.5), mdsys.sdo_dim_element('LAT', -90, 90, 0.5)), 4326)"
+        );
+        DB::statement(
+            "insert into spatial_places (name, location) values ('Milano', mdsys.sdo_geometry(2001, 4326, mdsys.sdo_point_type(9.19, 45.4642, null), null, null))"
+        );
+        DB::statement(
+            "insert into spatial_places (name, location) values ('Roma', mdsys.sdo_geometry(2001, 4326, mdsys.sdo_point_type(12.4964, 41.9028, null), null, null))"
+        );
+
+        Schema::table('spatial_places', function (Blueprint $table): void {
+            $table->spatialIndex('location');
+        });
+
+        $metadata = DB::select(
+            "select m.srid, d.sdo_dimname as dimension, d.sdo_tolerance as tolerance from user_sdo_geom_metadata m, table(m.diminfo) d where m.table_name = 'SPATIAL_PLACES' and m.column_name = 'LOCATION'"
+        );
+        $index = DB::selectOne(
+            "select ityp_name, domidx_opstatus from user_indexes where table_name = 'SPATIAL_PLACES' and index_type = 'DOMAIN'"
+        );
+        $near_milano = DB::select(
+            "select name from spatial_places where sdo_within_distance(location, mdsys.sdo_geometry(2001, 4326, mdsys.sdo_point_type(9.2, 45.47, null), null, null), 'distance=10 unit=KM') = 'TRUE'"
+        );
+
+        $this->assertSame(['LONG', 'LAT'], array_column($metadata, 'dimension'));
+        $this->assertSame(['4326', '4326'], array_map('strval', array_column($metadata, 'srid')));
+        $this->assertEqualsWithDelta([0.5, 0.5], array_map('floatval', array_column($metadata, 'tolerance')), 1e-9);
+        $this->assertStringStartsWith('SPATIAL_INDEX', $index->ityp_name);
+        $this->assertSame('VALID', $index->domidx_opstatus);
+        $this->assertSame(['Milano'], array_column($near_milano, 'name'));
+    }
+
+    #[Test]
+    public function a_column_created_with_its_index_replaces_metadata_left_by_a_dropped_table(): void
+    {
+        // Oracle keeps USER_SDO_GEOM_METADATA rows after DROP TABLE: this one stands for a Cartesian
+        // column of an earlier table of the same name.
+        DB::statement(
+            "insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values ('SPATIAL_PLACES', 'LOCATION', mdsys.sdo_dim_array(mdsys.sdo_dim_element('X', 0, 100, 0.005), mdsys.sdo_dim_element('Y', 0, 100, 0.005)), null)"
+        );
+
+        Schema::create('spatial_places', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name');
+            $table->geography('location', 'point', 4326)->nullable()->spatialIndex();
+        });
+
+        DB::statement(
+            "insert into spatial_places (name, location) values ('Milano', mdsys.sdo_geometry(2001, 4326, mdsys.sdo_point_type(9.19, 45.4642, null), null, null))"
+        );
+
+        $metadata = DB::selectOne(
+            "select m.srid, (select d.sdo_dimname from table(m.diminfo) d where rownum = 1) as first_dimension from user_sdo_geom_metadata m where m.table_name = 'SPATIAL_PLACES' and m.column_name = 'LOCATION'"
+        );
+        $near_milano = DB::select(
+            "select name from spatial_places where sdo_within_distance(location, mdsys.sdo_geometry(2001, 4326, mdsys.sdo_point_type(9.2, 45.47, null), null, null), 'distance=10 unit=KM') = 'TRUE'"
+        );
+
+        $this->assertSame('4326', (string) $metadata->srid);
+        $this->assertSame('LONG', $metadata->first_dimension);
+        $this->assertSame(['Milano'], array_column($near_milano, 'name'));
+    }
+
+    #[Test]
     public function a_spatial_point_is_read_through_its_attributes(): void
     {
         Schema::create('spatial_places', function (Blueprint $table): void {

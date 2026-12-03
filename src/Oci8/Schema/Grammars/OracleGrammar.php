@@ -1095,9 +1095,14 @@ class OracleGrammar extends Grammar
      * Compile a spatial index key command.
      *
      * Oracle refuses a spatial index on a column without an entry in USER_SDO_GEOM_METADATA, so the
-     * entry is written first. Its SRID comes from the column definition in the same blueprint (none
-     * when the column was created elsewhere); a geodetic SRID gets longitude/latitude bounds with a
-     * tolerance in metres, any other SRID or none gets Cartesian bounds.
+     * entry is written first. A geodetic SRID gets longitude/latitude bounds with a tolerance in metres,
+     * any other SRID or none gets Cartesian bounds.
+     *
+     * When the column is defined in the same blueprint, its SRID is known and the entry is replaced:
+     * the column is new, and Oracle keeps an entry after DROP TABLE, so one left by an earlier table of
+     * the same name would otherwise survive with its own SRID. When the index comes in a later migration,
+     * the blueprint has no SRID to offer, so an existing entry is kept as it is (SRID, bounds and
+     * tolerance) and a Cartesian one without SRID is written only when there is none.
      *
      * The metadata belongs to the table's owner, and Oracle lets only the owner write it (ALL_SDO_GEOM_METADATA
      * takes no inserts), so a `prefix_schema` naming another schema is refused here rather than by Oracle
@@ -1135,21 +1140,32 @@ class OracleGrammar extends Grammar
         $indexType = $this->connection->isVersionAboveOrEqual('12cR2') ? 'mdsys.spatial_index_v2' : 'mdsys.spatial_index';
         $createIndex = 'create index '.$this->wrap($command->index).' on '.$this->wrapTable($blueprint)
             .' ( '.$this->wrap($column).' ) indextype is '.$indexType;
+        $diminfo = "case when geodetic > 0
+                    then mdsys.sdo_dim_array(mdsys.sdo_dim_element('LONG', -180, 180, 0.05), mdsys.sdo_dim_element('LAT', -90, 90, 0.05))
+                    else mdsys.sdo_dim_array(mdsys.sdo_dim_element('X', -1000000000, 1000000000, 0.005), mdsys.sdo_dim_element('Y', -1000000000, 1000000000, 0.005))
+                end";
+
+        $metadata = $definition !== null
+            ? "delete from user_sdo_geom_metadata where table_name = {$metadataTable} and column_name = {$metadataColumn};
+            insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values (
+                {$metadataTable},
+                {$metadataColumn},
+                {$diminfo},
+                {$sridValue}
+            );"
+            : "insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid)
+            select {$metadataTable}, {$metadataColumn}, {$diminfo}, {$sridValue}
+            from dual
+            where not exists (
+                select 1 from user_sdo_geom_metadata
+                where table_name = {$metadataTable} and column_name = {$metadataColumn}
+            );";
 
         return "declare
             geodetic number := 0;
         begin
             {$geodeticProbe}
-            delete from user_sdo_geom_metadata where table_name = {$metadataTable} and column_name = {$metadataColumn};
-            insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values (
-                {$metadataTable},
-                {$metadataColumn},
-                case when geodetic > 0
-                    then mdsys.sdo_dim_array(mdsys.sdo_dim_element('LONG', -180, 180, 0.05), mdsys.sdo_dim_element('LAT', -90, 90, 0.05))
-                    else mdsys.sdo_dim_array(mdsys.sdo_dim_element('X', -1000000000, 1000000000, 0.005), mdsys.sdo_dim_element('Y', -1000000000, 1000000000, 0.005))
-                end,
-                {$sridValue}
-            );
+            {$metadata}
             execute immediate {$this->quoteString($createIndex)};
         end;";
     }

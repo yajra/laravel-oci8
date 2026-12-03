@@ -250,7 +250,7 @@ class Oci8SchemaGrammarTest extends TestCase
         $this->assertLessThan(strpos($plsql, 'execute immediate'), strpos($plsql, 'insert into user_sdo_geom_metadata'));
     }
 
-    public function test_spatial_index_without_a_known_srid_uses_cartesian_metadata(): void
+    public function test_spatial_index_in_a_later_migration_keeps_existing_metadata(): void
     {
         $blueprint = new Blueprint($this->getConnection(prefix: 'app_', serverVersion: '11g'), 'shapes');
         $blueprint->spatialIndex('outline', 'shapes_outline_spx');
@@ -258,9 +258,11 @@ class Oci8SchemaGrammarTest extends TestCase
         $plsql = preg_replace('/\s+/', ' ', $blueprint->toSql()[0]);
 
         $this->assertStringNotContainsString('mdsys.cs_srs', $plsql);
-        $this->assertStringContainsString("table_name = 'APP_SHAPES' and column_name = 'OUTLINE'", $plsql);
-        $this->assertStringContainsString('end, null );', $plsql);
+        $this->assertStringNotContainsString('delete from user_sdo_geom_metadata', $plsql);
+        $this->assertStringContainsString("insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) select 'APP_SHAPES', 'OUTLINE', case when geodetic > 0", $plsql);
+        $this->assertStringContainsString("end, null from dual where not exists ( select 1 from user_sdo_geom_metadata where table_name = 'APP_SHAPES' and column_name = 'OUTLINE' );", $plsql);
         $this->assertStringContainsString("indextype is mdsys.spatial_index'", $plsql);
+        $this->assertLessThan(strpos($plsql, 'execute immediate'), strpos($plsql, 'insert into user_sdo_geom_metadata'));
     }
 
     public function test_spatial_index_refuses_a_table_of_another_schema(): void
