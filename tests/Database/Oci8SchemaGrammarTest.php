@@ -197,6 +197,132 @@ class Oci8SchemaGrammarTest extends TestCase
         $blueprint->toSql();
     }
 
+    public function test_adding_geometry_and_geography_columns(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '19c'), 'places');
+        $blueprint->geometry('shape');
+        $blueprint->geography('location', 'point', 4326)->nullable()->invisible();
+
+        $this->assertSame([
+            'alter table "PLACES" add ( "SHAPE" mdsys.sdo_geometry not null )',
+            'alter table "PLACES" add ( "LOCATION" mdsys.sdo_geometry invisible null )',
+        ], $blueprint->toSql());
+    }
+
+    public function test_adding_vector_columns(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '23ai'), 'embeddings');
+        $blueprint->vector('flexible')->nullable();
+        $blueprint->vector('fixed', 1536);
+
+        $this->assertSame([
+            'alter table "EMBEDDINGS" add ( "FLEXIBLE" vector null )',
+            'alter table "EMBEDDINGS" add ( "FIXED" vector(1536) not null )',
+        ], $blueprint->toSql());
+    }
+
+    public function test_vector_columns_require_oracle_23ai(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '21c'), 'embeddings');
+        $blueprint->vector('embedding', 3);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('The vector type requires Oracle 23ai or newer.');
+
+        $blueprint->toSql();
+    }
+
+    public function test_spatial_index_registers_geodetic_metadata_before_the_index(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '19c'), 'places');
+        $blueprint->geography('location', 'point', 4326)->nullable();
+        $blueprint->spatialIndex('location', 'places_location_spx');
+
+        $statements = $blueprint->toSql();
+        $plsql = preg_replace('/\s+/', ' ', $statements[1]);
+
+        $this->assertCount(2, $statements);
+        $this->assertStringContainsString("select count(*) into geodetic from mdsys.cs_srs where srid = 4326 and wktext like 'GEOGCS%';", $plsql);
+        $this->assertStringContainsString("delete from user_sdo_geom_metadata where table_name = 'PLACES' and column_name = 'LOCATION';", $plsql);
+        $this->assertStringContainsString("insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values ( 'PLACES', 'LOCATION',", $plsql);
+        $this->assertStringContainsString('end, 4326 );', $plsql);
+        $this->assertStringContainsString("execute immediate 'create index \"PLACES_LOCATION_SPX\" on \"PLACES\" ( \"LOCATION\" ) indextype is mdsys.spatial_index_v2';", $plsql);
+        $this->assertLessThan(strpos($plsql, 'execute immediate'), strpos($plsql, 'insert into user_sdo_geom_metadata'));
+    }
+
+    public function test_spatial_index_in_a_later_migration_keeps_existing_metadata(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(prefix: 'app_', serverVersion: '11g'), 'shapes');
+        $blueprint->spatialIndex('outline', 'shapes_outline_spx');
+
+        $plsql = preg_replace('/\s+/', ' ', $blueprint->toSql()[0]);
+
+        $this->assertStringNotContainsString('mdsys.cs_srs', $plsql);
+        $this->assertStringNotContainsString('delete from user_sdo_geom_metadata', $plsql);
+        $this->assertStringContainsString("insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) select 'APP_SHAPES', 'OUTLINE', case when geodetic > 0", $plsql);
+        $this->assertStringContainsString("end, null from dual where not exists ( select 1 from user_sdo_geom_metadata where table_name = 'APP_SHAPES' and column_name = 'OUTLINE' );", $plsql);
+        $this->assertStringContainsString("indextype is mdsys.spatial_index'", $plsql);
+        $this->assertLessThan(strpos($plsql, 'execute immediate'), strpos($plsql, 'insert into user_sdo_geom_metadata'));
+    }
+
+    public function test_spatial_index_refuses_a_table_of_another_schema(): void
+    {
+        $connection = $this->getConnection(schemaPrefix: 'reporting', serverVersion: '19c');
+        $connection->shouldReceive('getConfig')->with('username')->andReturn('laravel_oci8');
+        $blueprint = new Blueprint($connection, 'places');
+        $blueprint->spatialIndex('location', 'places_location_spx');
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('A spatial index on a table of schema REPORTING needs that schema\'s own USER_SDO_GEOM_METADATA');
+
+        $blueprint->toSql();
+    }
+
+    public function test_spatial_index_accepts_the_connected_user_as_schema_prefix(): void
+    {
+        $connection = $this->getConnection(schemaPrefix: 'Laravel_Oci8', serverVersion: '19c');
+        $connection->shouldReceive('getConfig')->with('username')->andReturn('laravel_oci8');
+        $blueprint = new Blueprint($connection, 'places');
+        $blueprint->spatialIndex('location', 'places_location_spx');
+
+        $plsql = preg_replace('/\s+/', ' ', $blueprint->toSql()[0]);
+
+        $this->assertStringContainsString("table_name = 'PLACES' and column_name = 'LOCATION'", $plsql);
+        $this->assertStringContainsString('on "LARAVEL_OCI8"."PLACES" ( "LOCATION" )', $plsql);
+    }
+
+    public function test_spatial_index_covers_one_column(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '19c'), 'places');
+        $blueprint->spatialIndex(['a', 'b'], 'places_ab_spx');
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('An Oracle spatial index covers exactly one column.');
+
+        $blueprint->toSql();
+    }
+
+    public function test_vector_index_uses_neighbor_partitions_on_cosine_distance(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '23ai'), 'embeddings');
+        $blueprint->vectorIndex('embedding', 'embeddings_embedding_vix');
+
+        $this->assertSame([
+            'create vector index "EMBEDDINGS_EMBEDDING_VIX" on "EMBEDDINGS" ( "EMBEDDING" ) organization neighbor partitions distance cosine',
+        ], $blueprint->toSql());
+    }
+
+    public function test_vector_indexes_require_oracle_23ai(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '21c'), 'embeddings');
+        $blueprint->vectorIndex('embedding', 'embeddings_embedding_vix');
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Vector indexes require Oracle 23ai or newer.');
+
+        $blueprint->toSql();
+    }
+
     public function test_restrict_and_no_action_on_delete_compile_to_oracle_default(): void
     {
         $blueprint = new Blueprint($this->getConnection(), 'orders');
