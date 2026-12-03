@@ -172,12 +172,7 @@ class OracleGrammar extends Grammar
 
             $sql .= ", constraint {$index} foreign key ( {$columns} ) references {$on} ( {$onColumns} )";
 
-            // Once we have the basic foreign key creation statement constructed we can
-            // build out the syntax for what should happen on an update or delete of
-            // the affected columns, which will get something like "cascade", etc.
-            if (! is_null($foreign->onDelete)) {
-                $sql .= " on delete {$foreign->onDelete}";
-            }
+            $sql .= $this->compileOnDelete($foreign);
 
             $sql = $this->appendDeferrableClause($foreign, $sql);
             $sql = $this->appendNotValidClause($foreign, $sql);
@@ -428,12 +423,7 @@ class OracleGrammar extends Grammar
 
             $sql .= "foreign key ( {$columns} ) references {$on} ( {$onColumns} )";
 
-            // Once we have the basic foreign key creation statement constructed we can
-            // build out the syntax for what should happen on an update or delete of
-            // the affected columns, which will get something like "cascade", etc.
-            if (! is_null($command->onDelete)) {
-                $sql .= " on delete {$command->onDelete}";
-            }
+            $sql .= $this->compileOnDelete($command);
 
             $sql = $this->appendDeferrableClause($command, $sql);
 
@@ -441,6 +431,28 @@ class OracleGrammar extends Grammar
         }
 
         return null;
+    }
+
+    /**
+     * Compile the "on delete" clause of a foreign key.
+     *
+     * Oracle accepts only "cascade" and "set null". Its implicit rule, NO ACTION, already refuses to
+     * delete a referenced row, so "restrict" (restrictOnDelete()) and "no action" (noActionOnDelete())
+     * compile to no clause instead of a syntax error (ORA-02000).
+     */
+    protected function compileOnDelete(Fluent $foreign): string
+    {
+        if (is_null($foreign->onDelete)) {
+            return '';
+        }
+
+        $action = strtolower(trim((string) $foreign->onDelete));
+
+        if (in_array($action, ['restrict', 'no action'], true)) {
+            return '';
+        }
+
+        return " on delete {$foreign->onDelete}";
     }
 
     /**
