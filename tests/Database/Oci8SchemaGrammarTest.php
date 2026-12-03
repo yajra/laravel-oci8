@@ -210,6 +210,36 @@ class Oci8SchemaGrammarTest extends TestCase
         $this->assertSame(2, substr_count($sql, "datastore {$preference} sync(on commit)"));
     }
 
+    public function test_restrict_and_no_action_on_delete_compile_to_oracle_default(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(), 'orders');
+        $blueprint->create();
+        $blueprint->integer('customer_id');
+        $blueprint->integer('agent_id');
+        $blueprint->integer('shop_id');
+        $blueprint->foreign('customer_id', 'orders_customer_fk')->references('id')->on('customers')->restrictOnDelete();
+        $blueprint->foreign('agent_id', 'orders_agent_fk')->references('id')->on('agents')->noActionOnDelete();
+        $blueprint->foreign('shop_id', 'orders_shop_fk')->references('id')->on('shops')->cascadeOnDelete();
+
+        $sql = $blueprint->toSql()[0];
+
+        $this->assertStringContainsString('constraint "ORDERS_CUSTOMER_FK" foreign key ( "CUSTOMER_ID" ) references "CUSTOMERS" ( "ID" ),', $sql);
+        $this->assertStringContainsString('constraint "ORDERS_AGENT_FK" foreign key ( "AGENT_ID" ) references "AGENTS" ( "ID" ),', $sql);
+        $this->assertStringContainsString('references "SHOPS" ( "ID" ) on delete cascade', $sql);
+        $this->assertStringNotContainsString('restrict', $sql);
+        $this->assertStringNotContainsString('no action', $sql);
+    }
+
+    public function test_adding_a_restrict_foreign_key_to_an_existing_table(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(), 'orders');
+        $blueprint->foreign('customer_id', 'orders_customer_fk')->references('id')->on('customers')->restrictOnDelete();
+
+        $this->assertSame([
+            'alter table "ORDERS" add constraint "ORDERS_CUSTOMER_FK" foreign key ( "CUSTOMER_ID" ) references "CUSTOMERS" ( "ID" )',
+        ], $blueprint->toSql());
+    }
+
     protected function getConnection(
         ?OracleGrammar $grammar = null,
         ?OracleBuilder $builder = null,
