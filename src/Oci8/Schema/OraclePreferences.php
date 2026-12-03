@@ -118,7 +118,7 @@ class OraclePreferences
      */
     public function dropPreferencesByTable(string $table): void
     {
-        $indexes = $this->connection->select(
+        $indexes = $this->connection->selectFromWriteConnection(
             "select distinct substr(idx_name, 1, instr(idx_name, '_', -1, 1) - 1) as base from ctxsys.ctx_user_indexes where idx_table = ?",
             [strtoupper($table)]
         );
@@ -132,7 +132,7 @@ class OraclePreferences
             return;
         }
 
-        $existing = $this->connection->select(
+        $existing = $this->connection->selectFromWriteConnection(
             'select pre_name from ctx_user_preferences where pre_name in ('.implode(', ', array_fill(0, count($names), '?')).')',
             $names
         );

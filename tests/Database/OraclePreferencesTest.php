@@ -89,11 +89,11 @@ class OraclePreferencesTest extends TestCase
         $oraclePreferences = new OraclePreferences($connection);
         $longName = strtoupper(OraclePreferences::preferenceName('ARTICLES_TEXT_SEARCH'));
 
-        $connection->shouldReceive('select')
+        $connection->shouldReceive('selectFromWriteConnection')
             ->once()
             ->with(m::pattern('/from ctxsys\.ctx_user_indexes where idx_table = \?/'), ['USERS'])
             ->andReturn([(object) ['base' => 'NAME'], (object) ['base' => 'ARTICLES_TEXT_SEARCH'], (object) ['base' => null]]);
-        $connection->shouldReceive('select')
+        $connection->shouldReceive('selectFromWriteConnection')
             ->once()
             ->with('select pre_name from ctx_user_preferences where pre_name in (?, ?)', ['NAME_PREFERENCE', $longName])
             ->andReturn([(object) ['pre_name' => $longName]]);
@@ -109,8 +109,8 @@ class OraclePreferencesTest extends TestCase
         $connection = $this->getConnection();
         $oraclePreferences = new OraclePreferences($connection);
 
-        $connection->shouldReceive('select')->once()->andReturn([(object) ['base' => 'FTA']]);
-        $connection->shouldReceive('select')->once()->andReturn([]);
+        $connection->shouldReceive('selectFromWriteConnection')->once()->andReturn([(object) ['base' => 'FTA']]);
+        $connection->shouldReceive('selectFromWriteConnection')->once()->andReturn([]);
         $connection->shouldNotReceive('statement');
 
         $oraclePreferences->dropPreferencesByTable('users');
