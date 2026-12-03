@@ -1,3 +1,13 @@
+## [13.15.2](https://github.com/yajra/laravel-oci8/compare/v13.15.1...v13.15.2) (2026-12-03)
+
+### Bug Fixes
+
+* compile restrict and no action on delete as Oracle's default ([d1f4b06](https://github.com/yajra/laravel-oci8/commit/d1f4b06622319655a71f84d7de0302b2a9f1f697))
+
+### Documentation
+
+* describe how foreign-key delete actions compile ([40fe747](https://github.com/yajra/laravel-oci8/commit/40fe747a5fdbf8904180fd95e73ccf0f60651940))
+
 ## [13.15.1](https://github.com/yajra/laravel-oci8/compare/v13.15.0...v13.15.1) (2026-11-27)
 
 ### Performance Improvements
