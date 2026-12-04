@@ -3972,18 +3972,198 @@ class Oci8QueryBuilderTest extends TestCase
     {
         $builder = $this->getBuilder(serverVersion: '12c');
         $builder->select('*')->from('users')->whereJsonContains('options', ['en']);
-        $this->assertSame('select * from "USERS" where EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\')) jt WHERE jt.value=?)', $builder->toSql());
+        $this->assertSame('select * from "USERS" where EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE ((REGEXP_LIKE(jt.wrapped_value, \'^\\[[[:space:]]*"\') OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL)) AND jt.value = ?))', $builder->toSql());
         $this->assertEquals(['en'], $builder->getBindings());
 
         $builder = $this->getBuilder(serverVersion: '12c');
         $builder->select('*')->from('users')->whereJsonContains('users.options->languages', ['en']);
-        $this->assertSame('select * from "USERS" where EXISTS (SELECT 1 FROM JSON_TABLE("USERS"."OPTIONS", \'$.languages[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\')) jt WHERE jt.value=?)', $builder->toSql());
+        $this->assertSame('select * from "USERS" where EXISTS (SELECT 1 FROM JSON_TABLE("USERS"."OPTIONS", \'$."languages"[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE ((REGEXP_LIKE(jt.wrapped_value, \'^\\[[[:space:]]*"\') OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL)) AND jt.value = ?))', $builder->toSql());
         $this->assertEquals(['en'], $builder->getBindings());
 
         $builder = $this->getBuilder(serverVersion: '12c');
         $builder->select('*')->from('users')->where('id', '=', 1)->orWhereJsonContains('options->languages', new Raw("Upper('en')"));
-        $this->assertSame('select * from "USERS" where "ID" = ? or EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$.languages[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\')) jt WHERE jt.value=Upper(\'en\'))', $builder->toSql());
+        $this->assertSame('select * from "USERS" where "ID" = ? or EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$."languages"[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE ((REGEXP_LIKE(jt.wrapped_value, \'^\\[[[:space:]]*"\') OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL)) AND jt.value = Upper(\'en\')))', $builder->toSql());
         $this->assertEquals([1], $builder->getBindings());
+
+        $builder = $this->getBuilder(serverVersion: '12c');
+        $builder->select('*')->from('users')->whereJsonContains('options', ['en', 'de']);
+        $this->assertSame('select * from "USERS" where (EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE ((REGEXP_LIKE(jt.wrapped_value, \'^\\[[[:space:]]*"\') OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL)) AND jt.value = ?)) AND EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE ((REGEXP_LIKE(jt.wrapped_value, \'^\\[[[:space:]]*"\') OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL)) AND jt.value = ?)))', $builder->toSql());
+        $this->assertEquals(['en', 'de'], $builder->getBindings());
+
+        $builder = $this->getBuilder(serverVersion: '12c');
+        $builder->select('*')->from('users')->whereJsonContains('options', []);
+        $this->assertSame('select * from "USERS" where (1 = 1)', $builder->toSql());
+        $this->assertEquals([], $builder->getBindings());
+    }
+
+    public function test_json_contains_on_oracle_12c_handles_clob_bindings_with_a_varchar_projection()
+    {
+        $value = str_repeat('x', 4000);
+        $builder = $this->getBuilder(serverVersion: '12c');
+        $builder->from('users')->whereJsonContains('options', $value);
+
+        $this->assertSame('select * from "USERS" where EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE ((REGEXP_LIKE(jt.wrapped_value, \'^\\[[[:space:]]*"\') OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL)) AND DBMS_LOB.COMPARE(TO_CLOB(jt.value), ?) = 0))', $builder->toSql());
+        $this->assertSame([$value], $builder->getBindings());
+    }
+
+    public function test_where_json_contains_requires_both_numeric_and_string_values()
+    {
+        $builder = $this->getBuilder(serverVersion: '21c');
+        $builder->from('users')->whereJsonContains('options', [1, '1']);
+
+        $table = 'JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value CLOB PATH \'$\', value_type VARCHAR2(7) PATH \'$.type()\', number_value NUMBER PATH \'$\'))';
+        $this->assertSame('select * from "USERS" where ('
+            .'EXISTS (SELECT 1 FROM '.$table.' jt WHERE (jt.value_type = \'number\' AND jt.number_value = ?)) AND '
+            .'EXISTS (SELECT 1 FROM '.$table.' jt WHERE (jt.value_type = \'string\' AND DBMS_LOB.COMPARE(jt.value, TO_CLOB(?)) = 0)))',
+            $builder->toSql());
+        $this->assertSame([1, '1'], $builder->getBindings());
+    }
+
+    public function test_where_json_overlaps()
+    {
+        $builder = $this->getBuilder(serverVersion: '12c');
+        $builder->select('*')->from('users')->whereJsonOverlaps('options', ['en', 'de']);
+        $this->assertSame('select * from "USERS" where EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE ((REGEXP_LIKE(jt.wrapped_value, \'^\\[[[:space:]]*"\') OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL)) AND jt.value = ?) OR ((REGEXP_LIKE(jt.wrapped_value, \'^\\[[[:space:]]*"\') OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL)) AND jt.value = ?))', $builder->toSql());
+        $this->assertEquals(['en', 'de'], $builder->getBindings());
+
+        $builder = $this->getBuilder(serverVersion: '12c');
+        $builder->select('*')->from('users')->whereJsonDoesntOverlap('users.options->languages', ['en']);
+        $this->assertSame('select * from "USERS" where NOT EXISTS (SELECT 1 FROM JSON_TABLE("USERS"."OPTIONS", \'$."languages"[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE ((REGEXP_LIKE(jt.wrapped_value, \'^\\[[[:space:]]*"\') OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL)) AND jt.value = ?))', $builder->toSql());
+        $this->assertEquals(['en'], $builder->getBindings());
+
+        $builder = $this->getBuilder(serverVersion: '12c');
+        $builder->select('*')->from('users')->where('id', 1)->orWhereJsonOverlaps('options->languages', new Raw("Upper('en')"));
+        $this->assertSame('select * from "USERS" where "ID" = ? or EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$."languages"[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE ((REGEXP_LIKE(jt.wrapped_value, \'^\\[[[:space:]]*"\') OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL)) AND jt.value = Upper(\'en\')))', $builder->toSql());
+        $this->assertEquals([1], $builder->getBindings());
+
+        $builder = $this->getBuilder(serverVersion: '12c');
+        $builder->select('*')->from('users')->whereJsonOverlaps('options', []);
+        $this->assertSame('select * from "USERS" where (1 = 0)', $builder->toSql());
+        $this->assertEquals([], $builder->getBindings());
+    }
+
+    public function test_where_json_overlaps_executes_with_only_bound_values_from_a_mixed_list()
+    {
+        $builder = $this->getBuilder(serverVersion: '21c');
+        $builder->from('users')
+            ->where('id', '>', 1)
+            ->whereJsonOverlaps('options', [new Raw("LOWER('EN')"), 'fr', new Raw("LOWER('DE')"), 'hu']);
+
+        $expected = 'select * from "USERS" where "ID" > ? and EXISTS '
+            .'(SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value CLOB PATH \'$\', value_type VARCHAR2(7) PATH \'$.type()\')) jt WHERE '
+            .'(jt.value_type = \'string\' AND DBMS_LOB.COMPARE(jt.value, TO_CLOB(LOWER(\'EN\'))) = 0) OR '
+            .'(jt.value_type = \'string\' AND DBMS_LOB.COMPARE(jt.value, TO_CLOB(?)) = 0) OR '
+            .'(jt.value_type = \'string\' AND DBMS_LOB.COMPARE(jt.value, TO_CLOB(LOWER(\'DE\'))) = 0) OR '
+            .'(jt.value_type = \'string\' AND DBMS_LOB.COMPARE(jt.value, TO_CLOB(?)) = 0))';
+
+        $builder->getConnection()->shouldReceive('select')
+            ->once()
+            ->with($expected, [1, 'fr', 'hu'], true, [])
+            ->andReturn([['id' => 2]]);
+        $builder->getProcessor()->shouldReceive('processSelect')
+            ->once()
+            ->andReturnUsing(fn ($builder, $results) => $results);
+
+        $this->assertSame([['id' => 2]], $builder->get()->all());
+    }
+
+    public function test_where_json_contains_does_not_bind_inline_expressions_in_a_list()
+    {
+        $builder = $this->getBuilder(serverVersion: '12c');
+        $builder->from('users')->whereJsonContains('options', [new Raw("LOWER('EN')"), 'fr']);
+
+        $this->assertSame('select * from "USERS" where (EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE ((REGEXP_LIKE(jt.wrapped_value, \'^\\[[[:space:]]*"\') OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL)) AND jt.value = LOWER(\'EN\'))) AND EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE ((REGEXP_LIKE(jt.wrapped_value, \'^\\[[[:space:]]*"\') OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL)) AND jt.value = ?)))', $builder->toSql());
+        $this->assertSame(['fr'], $builder->getBindings());
+    }
+
+    public function test_where_json_overlaps_quotes_nested_json_keys()
+    {
+        $builder = $this->getBuilder(serverVersion: '21c');
+        $builder->from('users')->whereJsonOverlaps('options->display names->en.US', ['en']);
+
+        $this->assertSame('select * from "USERS" where EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$."display names"."en.US"[*]\' COLUMNS (value CLOB PATH \'$\', value_type VARCHAR2(7) PATH \'$.type()\')) jt WHERE (jt.value_type = \'string\' AND DBMS_LOB.COMPARE(jt.value, TO_CLOB(?)) = 0))', $builder->toSql());
+        $this->assertSame(['en'], $builder->getBindings());
+    }
+
+    public function test_where_json_overlaps_on_oracle_12c_handles_clob_bindings()
+    {
+        $value = str_repeat('x', 5000);
+        $builder = $this->getBuilder(serverVersion: '12c');
+        $builder->from('users')->whereJsonOverlaps('options', [$value]);
+
+        $this->assertSame('select * from "USERS" where EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE ((REGEXP_LIKE(jt.wrapped_value, \'^\\[[[:space:]]*"\') OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL)) AND DBMS_LOB.COMPARE(TO_CLOB(jt.value), ?) = 0))', $builder->toSql());
+        $this->assertSame([$value], $builder->getBindings());
+    }
+
+    public function test_where_json_overlaps_rejects_nested_arrays()
+    {
+        $builder = $this->getBuilder(serverVersion: '21c');
+        $builder->from('users')->whereJsonOverlaps('options', [['code' => 'en']]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Oracle JSON array comparisons only support scalar values, null, and SQL expressions.');
+
+        $builder->toSql();
+    }
+
+    public function test_where_json_doesnt_overlap_rejects_objects()
+    {
+        $builder = $this->getBuilder(serverVersion: '12c');
+        $builder->from('users')->whereJsonDoesntOverlap('options', [(object) ['code' => 'en']]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Oracle JSON array comparisons only support scalar values, null, and SQL expressions.');
+
+        $builder->toSql();
+    }
+
+    public function test_where_json_overlaps_compiles_type_specific_comparisons()
+    {
+        $builder = $this->getBuilder(serverVersion: '21c');
+        $builder->from('users')->whereJsonOverlaps('options', [1, '1']);
+
+        $this->assertSame('select * from "USERS" where EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value CLOB PATH \'$\', value_type VARCHAR2(7) PATH \'$.type()\', number_value NUMBER PATH \'$\')) jt WHERE (jt.value_type = \'number\' AND jt.number_value = ?) OR (jt.value_type = \'string\' AND DBMS_LOB.COMPARE(jt.value, TO_CLOB(?)) = 0))', $builder->toSql());
+        $this->assertSame([1, '1'], $builder->getBindings());
+    }
+
+    public function test_json_comparisons_use_automatically_bound_clobs_directly()
+    {
+        foreach (['whereJsonContains', 'whereJsonOverlaps'] as $method) {
+            $projection = 'value CLOB PATH \'$\', value_type VARCHAR2(7) PATH \'$.type()\'';
+            $comparison = '(jt.value_type = \'string\' AND %s)';
+
+            foreach ([str_repeat('x', 4000), str_repeat('x', 5000), str_repeat('é', 2000)] as $value) {
+                $builder = $this->getBuilder(serverVersion: '18c');
+                $builder->from('users')->{$method}('options', $value);
+
+                $this->assertSame('select * from "USERS" where EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS ('.$projection.')) jt WHERE '.sprintf($comparison, 'DBMS_LOB.COMPARE(jt.value, ?) = 0').')', $builder->toSql());
+                $this->assertSame([$value], $builder->getBindings());
+            }
+
+            $builder = $this->getBuilder(serverVersion: '18c');
+            $value = str_repeat('x', 3999);
+            $builder->from('users')->{$method}('options', $value);
+
+            $this->assertSame('select * from "USERS" where EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS ('.$projection.')) jt WHERE '.sprintf($comparison, 'DBMS_LOB.COMPARE(jt.value, TO_CLOB(?)) = 0').')', $builder->toSql());
+            $this->assertSame([$value], $builder->getBindings());
+        }
+    }
+
+    public function test_json_comparisons_with_mixed_string_and_clob_bindings()
+    {
+        $value = str_repeat('x', 5000);
+
+        $builder = $this->getBuilder(serverVersion: '21c');
+        $builder->from('users')->where('id', 1)->whereJsonContains('options', ['short', $value]);
+
+        $this->assertSame('select * from "USERS" where "ID" = ? and (EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value CLOB PATH \'$\', value_type VARCHAR2(7) PATH \'$.type()\')) jt WHERE (jt.value_type = \'string\' AND DBMS_LOB.COMPARE(jt.value, TO_CLOB(?)) = 0)) AND EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value CLOB PATH \'$\', value_type VARCHAR2(7) PATH \'$.type()\')) jt WHERE (jt.value_type = \'string\' AND DBMS_LOB.COMPARE(jt.value, ?) = 0)))', $builder->toSql());
+        $this->assertSame([1, 'short', $value], $builder->getBindings());
+
+        $builder = $this->getBuilder(serverVersion: '21c');
+        $builder->from('users')->where('id', 1)->orWhereJsonDoesntOverlap('options', [$value, 'short']);
+
+        $this->assertSame('select * from "USERS" where "ID" = ? or NOT EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value CLOB PATH \'$\', value_type VARCHAR2(7) PATH \'$.type()\')) jt WHERE (jt.value_type = \'string\' AND DBMS_LOB.COMPARE(jt.value, ?) = 0) OR (jt.value_type = \'string\' AND DBMS_LOB.COMPARE(jt.value, TO_CLOB(?)) = 0))', $builder->toSql());
+        $this->assertSame([1, $value, 'short'], $builder->getBindings());
     }
 
     public function test_from_sub()
@@ -4342,6 +4522,17 @@ class Oci8QueryBuilderTest extends TestCase
         $this->getBuilder(serverVersion: '11g')
             ->from('users')
             ->whereJsonContains('options', 'en')
+            ->toSql();
+    }
+
+    public function test_json_overlaps_requires_oracle_12c()
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('JSON query operations require Oracle 12c or newer.');
+
+        $this->getBuilder(serverVersion: '11g')
+            ->from('users')
+            ->whereJsonOverlaps('options', ['en'])
             ->toSql();
     }
 

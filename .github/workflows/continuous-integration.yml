@@ -65,7 +65,11 @@ jobs:
         with:
           timeout_minutes: 5
           max_attempts: 5
-          command: composer update --${{ matrix.stability }} --prefer-dist --no-interaction --no-progress
+          command: |
+            # TODO: Remove this fork override after CLOB returning testing is complete.
+            composer config repositories.pdo-via-oci8 vcs https://github.com/csaba215/pdo-via-oci8.git
+            composer require --no-update --no-interaction "yajra/laravel-pdo-via-oci8:dev-feature/blob-stream-binding as 3.7.1"
+            composer update --${{ matrix.stability }} --prefer-dist --no-interaction --no-progress
 
       - name: Install Oracle Instant Client tools
         run: |
@@ -175,6 +179,10 @@ jobs:
           echo
           echo "Composer:"
           composer --version
+          echo "PDO OCI8 package version and source reference:"
+          composer show yajra/laravel-pdo-via-oci8
+          echo "OCI8 extension and Oracle client versions:"
+          php --ri oci8
           echo
           echo "Oracle database version:"
           if [ "${{ matrix.oracle }}" = "11g" ]; then
@@ -231,7 +239,7 @@ jobs:
           elif [ "${{ matrix.oracle }}" = "23ai" ]; then
             SERVER_VERSION=23ai SERVICE_NAME=myatp DATABASE=myatp_low vendor/bin/phpunit --coverage-php "$COVERAGE_FILE" --display-all-issues --testdox-summary
           elif [ "${{ matrix.oracle }}" = "21c" ]; then
-            SERVER_VERSION=12c SERVICE_NAME=XEPDB1 DATABASE=XEPDB1 vendor/bin/phpunit --coverage-php "$COVERAGE_FILE" --display-all-issues --testdox-summary
+            SERVER_VERSION=21c SERVICE_NAME=XEPDB1 DATABASE=XEPDB1 vendor/bin/phpunit --coverage-php "$COVERAGE_FILE" --display-all-issues --testdox-summary
           elif [ "${{ matrix.oracle }}" = "26ai" ]; then
             SERVER_VERSION=26ai SERVICE_NAME=FREEPDB1 DATABASE=FREEPDB1 vendor/bin/phpunit --coverage-php "$COVERAGE_FILE" --display-all-issues --testdox-summary
           else
