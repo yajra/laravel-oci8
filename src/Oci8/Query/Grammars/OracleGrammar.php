@@ -28,6 +28,30 @@ class OracleGrammar extends Grammar
     protected static bool $cascadeTruncate = false;
 
     /**
+     * The grammar specific operators supported by Oracle.
+     *
+     * @var string[]
+     */
+    protected $operators = [
+        '#',
+    ];
+
+    /**
+     * The grammar specific bitwise operators supported by Oracle.
+     *
+     * @var string[]
+     */
+    protected $bitwiseOperators = [
+        '&',
+        '|',
+        '^',
+        '#',
+        '<<',
+        '>>',
+        '&~',
+    ];
+
+    /**
      * The keyword identifier wrapper format.
      */
     protected string $wrapper = '%s';
@@ -1127,6 +1151,14 @@ class OracleGrammar extends Grammar
     }
 
     /**
+     * Compile a bitwise operator where clause.
+     */
+    protected function whereBitwise(Builder $query, $where): string
+    {
+        return $this->compileBitwisePredicate($where['column'], $where['operator'], $where['value']);
+    }
+
+    /**
      * Compile a "where fulltext" clause.
      *
      * @param  array  $where
@@ -1155,6 +1187,54 @@ class OracleGrammar extends Grammar
         $this->labelSearchFullText++;
 
         return $fullTextClause;
+    }
+
+    /**
+     * Compile a single having clause.
+     */
+    protected function compileHaving(array $having)
+    {
+        if ($having['type'] === 'Bitwise') {
+            return $this->compileHavingBitwise($having);
+        }
+
+        return parent::compileHaving($having);
+    }
+
+    /**
+     * Compile a having clause involving a bitwise operator.
+     */
+    protected function compileHavingBitwise($having): string
+    {
+        return $this->compileBitwisePredicate($having['column'], $having['operator'], $having['value']);
+    }
+
+    /**
+     * Compile an Oracle-compatible nonzero bitwise predicate.
+     *
+     * @param  \Illuminate\Database\Query\Expression|string  $column
+     * @param  mixed  $value
+     */
+    protected function compileBitwisePredicate($column, string $operator, $value): string
+    {
+        $column = $this->wrap($column);
+        $parameter = $this->parameter($value);
+        $left = 'TRUNC('.$column.')';
+        $right = 'TRUNC(CAST('.$parameter.' AS NUMBER))';
+
+        // OR is zero only when both operands are zero. XOR is zero when they are equal.
+        // AND NOT uses the two's-complement identity ~x = -1 - x.
+        // At Oracle's 128-bit width, a right shift yields zero or the sign extension (-1).
+        // LEAST uses its first argument's type, so cast the count to compare it numerically.
+        return match (strtolower($operator)) {
+            '&' => '(BITAND('.$column.', '.$parameter.')) != 0',
+            '|' => 'GREATEST(ABS('.$left.'), ABS('.$right.')) != 0',
+            '^', '#' => $left.' != '.$right,
+            '<<' => '('.$left.' * POWER(2, '.$parameter.')) != 0',
+            '>>' => 'FLOOR('.$left.' / POWER(2, LEAST(CAST('.$parameter.' AS NUMBER), 128))) != 0',
+            '&~' => 'BITAND('.$left.', -1 - '.$right.') != 0',
+            default => '('.$column.' '.$operator.' '.$parameter.') != 0',
+        };
     }
 
     private function resolveClause($column, $values, $type): string
