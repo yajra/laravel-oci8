@@ -1,3 +1,15 @@
+## [13.15.3](https://github.com/yajra/laravel-oci8/compare/v13.15.2...v13.15.3) (2026-12-10)
+
+### Bug Fixes
+
+* drop only the Oracle Text preferences that exist ([a5163eb](https://github.com/yajra/laravel-oci8/commit/a5163eb6eabdf547c270a139adb6fca32c3a01d1))
+* keep Oracle Text preference names within 30 characters ([9925327](https://github.com/yajra/laravel-oci8/commit/9925327340be7e147f61d1218011af097cc86818))
+* look up Oracle Text indexes and preferences on the write connection ([69de382](https://github.com/yajra/laravel-oci8/commit/69de3822c41a98fd95bc28b5c7ad15870f8643cb))
+
+### Tests
+
+* keep the full-text index names within the 11g limit ([e5d8acc](https://github.com/yajra/laravel-oci8/commit/e5d8accfa1b2208b717055ee0942d8b18a8195b8))
+
 ## [13.15.2](https://github.com/yajra/laravel-oci8/compare/v13.15.1...v13.15.2) (2026-12-03)
 
 ### Bug Fixes
