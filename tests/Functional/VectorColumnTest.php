@@ -60,6 +60,34 @@ class VectorColumnTest extends TestCase
     }
 
     #[Test]
+    public function a_vector_index_is_dropped_on_rollback(): void
+    {
+        Schema::create('vector_documents', function (Blueprint $table): void {
+            $table->id();
+            $table->vector('embedding', 3);
+        });
+
+        Schema::table('vector_documents', function (Blueprint $table): void {
+            $table->vectorIndex('embedding', 'vector_documents_embedding_vix');
+        });
+
+        $created = DB::selectOne(
+            "select count(*) as total from user_indexes where index_name = 'VECTOR_DOCUMENTS_EMBEDDING_VIX'"
+        );
+
+        Schema::table('vector_documents', function (Blueprint $table): void {
+            $table->dropVectorIndex('vector_documents_embedding_vix');
+        });
+
+        $dropped = DB::selectOne(
+            "select count(*) as total from user_indexes where index_name = 'VECTOR_DOCUMENTS_EMBEDDING_VIX'"
+        );
+
+        $this->assertSame(1, (int) $created->total);
+        $this->assertSame(0, (int) $dropped->total);
+    }
+
+    #[Test]
     public function it_binds_a_long_query_vector(): void
     {
         Schema::create('vector_documents', function (Blueprint $table): void {

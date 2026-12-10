@@ -47,7 +47,7 @@ class OracleGrammar extends Grammar
      *
      * @var array
      */
-    protected $fluentCommands = ['Comment'];
+    protected $fluentCommands = ['Comment', 'SpatialMetadata'];
 
     /**
      * Compile a create database command.
@@ -709,6 +709,14 @@ class OracleGrammar extends Grammar
     }
 
     /**
+     * Compile a drop vector index command.
+     */
+    public function compileDropVectorIndex(Blueprint $blueprint, Fluent $command): string
+    {
+        return $this->compileDropIndex($blueprint, $command);
+    }
+
+    /**
      * Compile a comment command.
      */
     public function compileComment(Blueprint $blueprint, Fluent $command): ?string
@@ -1096,18 +1104,13 @@ class OracleGrammar extends Grammar
      * Compile a spatial index key command.
      *
      * Oracle refuses a spatial index on a column without an entry in USER_SDO_GEOM_METADATA, so the
-     * entry is written first. A geodetic SRID gets longitude/latitude bounds with a tolerance in metres,
-     * any other SRID or none gets Cartesian bounds.
+     * entry is written first.
      *
      * When the column is defined in the same blueprint, its SRID is known and the entry is replaced:
      * the column is new, and Oracle keeps an entry after DROP TABLE, so one left by an earlier table of
      * the same name would otherwise survive with its own SRID. When the index comes in a later migration,
-     * the blueprint has no SRID to offer, so an existing entry is kept as it is (SRID, bounds and
-     * tolerance) and a Cartesian one without SRID is written only when there is none.
-     *
-     * The metadata belongs to the table's owner, and Oracle lets only the owner write it (ALL_SDO_GEOM_METADATA
-     * takes no inserts), so a `prefix_schema` naming another schema is refused here rather than by Oracle
-     * halfway through the index creation.
+     * the entry written with the column by compileSpatialMetadata() is kept as it is (SRID, bounds and
+     * tolerance), and a Cartesian one without SRID is written only when there is none.
      *
      * @throws LogicException
      */
@@ -1117,9 +1120,11 @@ class OracleGrammar extends Grammar
             throw new LogicException('An Oracle spatial index covers exactly one column.');
         }
 
-        $owner = Str::upper((string) $this->connection->getSchemaPrefix());
+        $metadataTable = $this->spatialMetadataTable($blueprint);
 
-        if ($owner !== '' && $owner !== Str::upper((string) $this->connection->getConfig('username'))) {
+        if ($metadataTable === null) {
+            $owner = Str::upper($this->spatialTableReference($blueprint)[0]);
+
             throw new LogicException(
                 "A spatial index on a table of schema {$owner} needs that schema's own USER_SDO_GEOM_METADATA, "
                 .'which only its owner can write. Create the spatial index while connected as the owner.'
@@ -1130,23 +1135,112 @@ class OracleGrammar extends Grammar
         $definition = collect($blueprint->getColumns())->first(
             fn (Fluent $added) => $added->name === $column
         );
-        $srid = isset($definition->srid) && (int) $definition->srid > 0 ? (int) $definition->srid : null;
+        $indexType = $this->connection->isVersionAboveOrEqual('12cR2') ? 'mdsys.spatial_index_v2' : 'mdsys.spatial_index';
+        $createIndex = 'create index '.$this->wrap($command->index).' on '.$this->wrapTable($blueprint)
+            .' ( '.$this->wrap($column).' ) indextype is '.$indexType;
 
-        $metadataTable = $this->quoteString(Str::upper($this->connection->getTablePrefix().$blueprint->getTable()));
+        return "declare
+            geodetic number := 0;
+        begin
+            {$this->spatialMetadata($metadataTable, $column, $definition?->srid, replace: $definition !== null)}
+            execute immediate {$this->quoteString($createIndex)};
+        end;";
+    }
+
+    /**
+     * Compile the spatial metadata of a new spatial column.
+     *
+     * The SRID is declared with the column, so the column registers it in USER_SDO_GEOM_METADATA: a spatial
+     * index added in a later migration then finds the right SRID instead of writing a Cartesian entry that
+     * the column's values would contradict (ORA-13365). An existing entry is replaced, because Oracle keeps
+     * entries after DROP TABLE and one left by an earlier table of the same name may carry another SRID.
+     *
+     * A column whose spatial index is in the same blueprint is registered by compileSpatialIndex() instead,
+     * and a column of a table of another schema is not registered, since only that schema's owner can write
+     * its metadata.
+     */
+    public function compileSpatialMetadata(Blueprint $blueprint, Fluent $command): ?string
+    {
+        $column = $command->column;
+
+        if (! in_array($column->type, ['geometry', 'geography'], true) || $column->change) {
+            return null;
+        }
+
+        $indexedHere = collect($blueprint->getCommands())->contains(
+            fn (Fluent $other) => $other->name === 'spatialIndex' && in_array($column->name, (array) $other->columns, true)
+        );
+        $metadataTable = $indexedHere ? null : $this->spatialMetadataTable($blueprint);
+
+        if ($metadataTable === null) {
+            return null;
+        }
+
+        return "declare
+            geodetic number := 0;
+        begin
+            {$this->spatialMetadata($metadataTable, $column->name, $column->srid, replace: true)}
+        end;";
+    }
+
+    /**
+     * Get the quoted table name that keys the blueprint's table in USER_SDO_GEOM_METADATA.
+     *
+     * The key is the bare table name, without its owner: the owner is implied by the USER_ view. Only the
+     * owner can write that view (ALL_SDO_GEOM_METADATA takes no inserts), so null is returned when the
+     * table, through an owner-qualified name or `prefix_schema`, belongs to another schema.
+     */
+    protected function spatialMetadataTable(Blueprint $blueprint): ?string
+    {
+        [$owner, $table] = $this->spatialTableReference($blueprint);
+
+        if (Str::upper($owner) !== Str::upper((string) $this->connection->getConfig('username'))) {
+            return null;
+        }
+
+        return $this->quoteString(Str::upper($this->connection->getTablePrefix().$table));
+    }
+
+    /**
+     * Get the owner and the bare name of the blueprint's table.
+     *
+     * The owner is the one named in the table reference, else the `prefix_schema`, else the connected user.
+     *
+     * @return array{0: string, 1: string}
+     */
+    protected function spatialTableReference(Blueprint $blueprint): array
+    {
+        $reference = $blueprint->getTable();
+        [$owner, $table] = $this->connection->getSchemaBuilder()->parseSchemaAndTable($reference);
+
+        if (! str_contains($reference, '.') && $this->connection->getSchemaPrefix() !== '') {
+            $owner = $this->connection->getSchemaPrefix();
+        }
+
+        return [(string) $owner, $table];
+    }
+
+    /**
+     * Get the PL/SQL statements that write a column's entry in USER_SDO_GEOM_METADATA.
+     *
+     * They run inside a block that declares `geodetic number := 0`. A geodetic SRID gets longitude/latitude
+     * bounds with a tolerance in metres, any other SRID or none gets Cartesian bounds. With $replace the
+     * entry is deleted and written again, otherwise it is written only when there is none.
+     */
+    protected function spatialMetadata(string $metadataTable, string $column, mixed $srid, bool $replace): string
+    {
+        $srid = (int) $srid > 0 ? (int) $srid : null;
         $metadataColumn = $this->quoteString(Str::upper($column));
         $sridValue = $srid ?? 'null';
         $geodeticProbe = $srid === null
             ? ''
             : "select count(*) into geodetic from mdsys.cs_srs where srid = {$srid} and wktext like 'GEOGCS%';";
-        $indexType = $this->connection->isVersionAboveOrEqual('12cR2') ? 'mdsys.spatial_index_v2' : 'mdsys.spatial_index';
-        $createIndex = 'create index '.$this->wrap($command->index).' on '.$this->wrapTable($blueprint)
-            .' ( '.$this->wrap($column).' ) indextype is '.$indexType;
         $diminfo = "case when geodetic > 0
                     then mdsys.sdo_dim_array(mdsys.sdo_dim_element('LONG', -180, 180, 0.05), mdsys.sdo_dim_element('LAT', -90, 90, 0.05))
                     else mdsys.sdo_dim_array(mdsys.sdo_dim_element('X', -1000000000, 1000000000, 0.005), mdsys.sdo_dim_element('Y', -1000000000, 1000000000, 0.005))
                 end";
 
-        $metadata = $definition !== null
+        $metadata = $replace
             ? "delete from user_sdo_geom_metadata where table_name = {$metadataTable} and column_name = {$metadataColumn};
             insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values (
                 {$metadataTable},
@@ -1162,13 +1256,8 @@ class OracleGrammar extends Grammar
                 where table_name = {$metadataTable} and column_name = {$metadataColumn}
             );";
 
-        return "declare
-            geodetic number := 0;
-        begin
-            {$geodeticProbe}
-            {$metadata}
-            execute immediate {$this->quoteString($createIndex)};
-        end;";
+        return "{$geodeticProbe}
+            {$metadata}";
     }
 
     /**

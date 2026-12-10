@@ -22,7 +22,7 @@ class SpatialColumnTest extends TestCase
     protected function tearDown(): void
     {
         Schema::dropIfExists('spatial_places');
-        DB::statement("delete from user_sdo_geom_metadata where table_name = 'SPATIAL_PLACES'");
+        DB::statement("delete from user_sdo_geom_metadata where table_name like '%SPATIAL_PLACES'");
 
         parent::tearDown();
     }
@@ -60,6 +60,43 @@ class SpatialColumnTest extends TestCase
     }
 
     #[Test]
+    public function a_spatial_index_in_a_later_migration_uses_the_srid_declared_with_the_column(): void
+    {
+        Schema::create('spatial_places', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name');
+            $table->geography('location', 'point', 4326)->nullable();
+        });
+
+        DB::statement(
+            "insert into spatial_places (name, location) values ('Milano', mdsys.sdo_geometry(2001, 4326, mdsys.sdo_point_type(9.19, 45.4642, null), null, null))"
+        );
+
+        Schema::table('spatial_places', function (Blueprint $table): void {
+            $table->spatialIndex('location');
+        });
+
+        DB::statement(
+            "insert into spatial_places (name, location) values ('Roma', mdsys.sdo_geometry(2001, 4326, mdsys.sdo_point_type(12.4964, 41.9028, null), null, null))"
+        );
+
+        $metadata = DB::selectOne(
+            "select m.srid, (select d.sdo_dimname from table(m.diminfo) d where rownum = 1) as first_dimension from user_sdo_geom_metadata m where m.table_name = 'SPATIAL_PLACES' and m.column_name = 'LOCATION'"
+        );
+        $index = DB::selectOne(
+            "select domidx_opstatus from user_indexes where table_name = 'SPATIAL_PLACES' and index_type = 'DOMAIN'"
+        );
+        $near_milano = DB::select(
+            "select name from spatial_places where sdo_within_distance(location, mdsys.sdo_geometry(2001, 4326, mdsys.sdo_point_type(9.2, 45.47, null), null, null), 'distance=10 unit=KM') = 'TRUE'"
+        );
+
+        $this->assertSame('4326', (string) $metadata->srid);
+        $this->assertSame('LONG', $metadata->first_dimension);
+        $this->assertSame('VALID', $index->domidx_opstatus);
+        $this->assertSame(['Milano'], array_column($near_milano, 'name'));
+    }
+
+    #[Test]
     public function a_spatial_index_in_a_later_migration_keeps_the_existing_metadata(): void
     {
         Schema::create('spatial_places', function (Blueprint $table): void {
@@ -69,7 +106,7 @@ class SpatialColumnTest extends TestCase
         });
 
         DB::statement(
-            "insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values ('SPATIAL_PLACES', 'LOCATION', mdsys.sdo_dim_array(mdsys.sdo_dim_element('LONG', -180, 180, 0.5), mdsys.sdo_dim_element('LAT', -90, 90, 0.5)), 4326)"
+            "update user_sdo_geom_metadata set diminfo = mdsys.sdo_dim_array(mdsys.sdo_dim_element('LONG', -180, 180, 0.5), mdsys.sdo_dim_element('LAT', -90, 90, 0.5)) where table_name = 'SPATIAL_PLACES' and column_name = 'LOCATION'"
         );
         DB::statement(
             "insert into spatial_places (name, location) values ('Milano', mdsys.sdo_geometry(2001, 4326, mdsys.sdo_point_type(9.19, 45.4642, null), null, null))"
@@ -129,6 +166,33 @@ class SpatialColumnTest extends TestCase
         $this->assertSame('4326', (string) $metadata->srid);
         $this->assertSame('LONG', $metadata->first_dimension);
         $this->assertSame(['Milano'], array_column($near_milano, 'name'));
+    }
+
+    #[Test]
+    public function an_owner_qualified_table_is_keyed_by_its_bare_name(): void
+    {
+        $owner = DB::connection()->getConfig('username');
+
+        foreach (['spatial_places', "{$owner}.spatial_places"] as $reference) {
+            Schema::create($reference, function (Blueprint $table): void {
+                $table->string('name');
+                $table->geography('location', 'point', 4326)->nullable()->spatialIndex();
+            });
+
+            $metadata = DB::select(
+                "select table_name, srid from user_sdo_geom_metadata where column_name = 'LOCATION' and table_name like '%SPATIAL_PLACES'"
+            );
+            $index = DB::selectOne(
+                "select domidx_opstatus from user_indexes where table_name = 'SPATIAL_PLACES' and index_type = 'DOMAIN'"
+            );
+
+            $this->assertSame(['SPATIAL_PLACES'], array_column($metadata, 'table_name'), $reference);
+            $this->assertSame('4326', (string) $metadata[0]->srid, $reference);
+            $this->assertSame('VALID', $index->domidx_opstatus, $reference);
+
+            Schema::drop($reference);
+            DB::statement("delete from user_sdo_geom_metadata where table_name like '%SPATIAL_PLACES'");
+        }
     }
 
     #[Test]
