@@ -11,6 +11,7 @@ use LogicException;
 use RuntimeException;
 use Yajra\Oci8\Oci8Connection;
 use Yajra\Oci8\OracleReservedWords;
+use Yajra\Oci8\Schema\OraclePreferences;
 
 /**
  * @property Oci8Connection $connection
@@ -516,7 +517,7 @@ class OracleGrammar extends Grammar
         $tableName = $this->wrapTable($blueprint);
         $columns = $command->columns;
         $indexBaseName = $command->index;
-        $preferenceName = $indexBaseName.'_preference';
+        $preferenceName = OraclePreferences::preferenceName($indexBaseName);
 
         $sqlStatements = [];
 
