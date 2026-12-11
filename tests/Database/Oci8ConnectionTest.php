@@ -39,6 +39,42 @@ class Oci8ConnectionTest extends TestCase
         $this->assertSame('ALTER SESSION SET CURRENT_SCHEMA  = demo', $pdo->lastPreparedSql);
     }
 
+    public function test_session_vars_track_a_current_schema_in_any_case()
+    {
+        $pdo = new Oci8ConnectionTestMockPDO;
+        $connection = new Oci8Connection($pdo, config: ['username' => 'original']);
+
+        $connection->setSessionVars(['NLS_SORT' => 'BINARY', 'current_schema' => 'reporting']);
+
+        $this->assertSame('reporting', $connection->getSchema());
+        $this->assertSame("ALTER SESSION SET NLS_SORT  = 'BINARY' current_schema  = reporting", $pdo->lastPreparedSql);
+    }
+
+    public function test_a_failed_schema_change_keeps_the_tracked_schema()
+    {
+        $pdo = new Oci8ConnectionTestMockPDO;
+        $pdo->prepareException = new PDOException('ORA-01435: user does not exist');
+        $connection = new Oci8Connection($pdo, config: ['username' => 'original']);
+
+        try {
+            $connection->setSchema('missing');
+            $this->fail('The schema change should have failed.');
+        } catch (QueryException) {
+        }
+
+        $this->assertSame('original', $connection->getSchema());
+    }
+
+    public function test_a_pretended_schema_change_keeps_the_tracked_schema()
+    {
+        $pdo = new Oci8ConnectionTestMockPDO;
+        $connection = new Oci8Connection($pdo, config: ['username' => 'original']);
+
+        $connection->pretend(fn (Oci8Connection $connection) => $connection->setSchema('reporting'));
+
+        $this->assertSame('original', $connection->getSchema());
+    }
+
     public function test_get_schema_prefix()
     {
         $connection = m::mock(Oci8Connection::class);

@@ -1204,7 +1204,9 @@ class OracleGrammar extends Grammar
     /**
      * Get the owner and the bare name of the blueprint's table.
      *
-     * The owner is the one named in the table reference, else the `prefix_schema`, else the connected user.
+     * The owner is the one named in the table reference, else the connection's effective schema: the
+     * `prefix_schema`, else the session's current schema (set by `setSchema()` or the `schema` option),
+     * else the connected user.
      *
      * @return array{0: string, 1: string}
      */
@@ -1213,8 +1215,8 @@ class OracleGrammar extends Grammar
         $reference = $blueprint->getTable();
         [$owner, $table] = $this->connection->getSchemaBuilder()->parseSchemaAndTable($reference);
 
-        if (! str_contains($reference, '.') && $this->connection->getSchemaPrefix() !== '') {
-            $owner = $this->connection->getSchemaPrefix();
+        if (! str_contains($reference, '.')) {
+            $owner = $this->connection->getSchema();
         }
 
         return [(string) $owner, $table];

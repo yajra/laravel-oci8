@@ -268,6 +268,24 @@ class Oci8SchemaGrammarTest extends TestCase
         $this->assertStringContainsString('insert into user_sdo_geom_metadata', $grammar->compileSpatialMetadata($blueprint, $spatial));
     }
 
+    public function test_spatial_metadata_follows_the_session_schema_of_an_unqualified_table(): void
+    {
+        $connection = $this->getConnection(serverVersion: '19c');
+        $connection->shouldReceive('getSchema')->andReturn('reporting');
+        $blueprint = new Blueprint($connection, 'places');
+        $blueprint->geography('location', 'point', 4326)->nullable();
+
+        $this->assertSame(['alter table "PLACES" add ( "LOCATION" mdsys.sdo_geometry null )'], $blueprint->toSql());
+
+        $indexed = new Blueprint($connection, 'places');
+        $indexed->spatialIndex('location', 'places_location_spx');
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('A spatial index on a table of schema REPORTING');
+
+        $indexed->toSql();
+    }
+
     public function test_spatial_index_keys_an_owner_qualified_table_by_its_bare_name(): void
     {
         foreach (['places', 'laravel_oci8.places', 'LARAVEL_OCI8.PLACES'] as $table) {
@@ -468,6 +486,7 @@ class Oci8SchemaGrammarTest extends TestCase
             ->shouldReceive('isMaria')->andReturn(false)
             ->getMock();
         $connection->shouldReceive('getConfig')->with('username')->andReturn('laravel_oci8')->byDefault();
+        $connection->shouldReceive('getSchema')->andReturn($schemaPrefix ?: 'laravel_oci8')->byDefault();
 
         $grammar ??= $this->getGrammar($connection);
         $connection->shouldReceive('getSchemaGrammar')->andReturn($grammar);

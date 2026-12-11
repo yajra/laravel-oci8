@@ -214,4 +214,72 @@ class SpatialColumnTest extends TestCase
         $this->assertEqualsWithDelta(9.19, (float) $point->longitude, 1e-9);
         $this->assertEqualsWithDelta(45.4642, (float) $point->latitude, 1e-9);
     }
+
+    #[Test]
+    public function a_column_added_after_set_schema_leaves_the_connected_users_metadata_alone(): void
+    {
+        $this->assertOtherSchemaColumnKeepsOwnMetadata(function (): string {
+            DB::connection()->setSchema($this->secondOracleUsername());
+
+            return DB::getDefaultConnection();
+        });
+    }
+
+    #[Test]
+    public function a_column_added_through_the_schema_option_leaves_the_connected_users_metadata_alone(): void
+    {
+        $this->assertOtherSchemaColumnKeepsOwnMetadata(function (): string {
+            config()->set('database.connections.oracle_reporting', $this->oracleConfig(['schema' => $this->secondOracleUsername()]));
+
+            return 'oracle_reporting';
+        });
+    }
+
+    /**
+     * The connected user owns SPATIAL_PLACES.LOCATION with SRID 3857. The second user owns a table of the same
+     * name, and a migration adds a LOCATION column with SRID 4326 to it through the session's current schema.
+     * The connected user cannot register the second user's metadata, so its own entry must keep SRID 3857.
+     *
+     * @param  callable(): string  $switchToSecondSchema  returns the connection to migrate with
+     */
+    private function assertOtherSchemaColumnKeepsOwnMetadata(callable $switchToSecondSchema): void
+    {
+        $second = $this->secondOracleUsername();
+
+        Schema::create('spatial_places', function (Blueprint $table): void {
+            $table->string('name');
+            $table->geometry('location', 'point', 3857)->nullable();
+        });
+
+        Schema::connection('second_connection')->create('spatial_places', function (Blueprint $table): void {
+            $table->string('name');
+        });
+        DB::connection('second_connection')->statement('grant alter on spatial_places to '.$this->oracleUsername());
+
+        try {
+            $connection = $switchToSecondSchema();
+
+            Schema::connection($connection)->table('spatial_places', function (Blueprint $table): void {
+                $table->geography('location', 'point', 4326)->nullable();
+            });
+
+            // The cached OCI8 connection shares one session, so the default connection is switched too, and
+            // USER_SDO_GEOM_METADATA can follow the current schema: read the connected user's entry by owner.
+            $metadata = DB::selectOne(
+                "select srid from all_sdo_geom_metadata where owner = upper(?) and table_name = 'SPATIAL_PLACES' and column_name = 'LOCATION'",
+                [$this->oracleUsername()]
+            );
+            $addedColumn = DB::selectOne(
+                "select count(*) as total from all_tab_columns where owner = upper(?) and table_name = 'SPATIAL_PLACES' and column_name = 'LOCATION'",
+                [$second]
+            );
+
+            $this->assertSame('3857', (string) $metadata->srid);
+            $this->assertSame(1, (int) $addedColumn->total);
+        } finally {
+            DB::connection()->setSchema($this->oracleUsername());
+            DB::purge('oracle_reporting');
+            Schema::connection('second_connection')->dropIfExists('spatial_places');
+        }
+    }
 }
