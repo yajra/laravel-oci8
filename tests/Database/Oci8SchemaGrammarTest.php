@@ -271,7 +271,9 @@ class Oci8SchemaGrammarTest extends TestCase
     public function test_spatial_metadata_follows_the_session_schema_of_an_unqualified_table(): void
     {
         $connection = $this->getConnection(serverVersion: '19c');
-        $connection->shouldReceive('getSchema')->andReturn('reporting');
+        $connection->shouldReceive('scalar')
+            ->with("select sys_context('USERENV', 'CURRENT_SCHEMA') from dual", [], false)
+            ->andReturn('reporting');
         $blueprint = new Blueprint($connection, 'places');
         $blueprint->geography('location', 'point', 4326)->nullable();
 
@@ -284,6 +286,17 @@ class Oci8SchemaGrammarTest extends TestCase
         $this->expectExceptionMessage('A spatial index on a table of schema REPORTING');
 
         $indexed->toSql();
+    }
+
+    public function test_pretending_uses_the_configured_schema_without_querying_oracle(): void
+    {
+        $connection = $this->getConnection(serverVersion: '19c');
+        $connection->shouldReceive('pretending')->andReturn(true);
+        $connection->shouldNotReceive('scalar');
+        $blueprint = new Blueprint($connection, 'places');
+        $blueprint->geography('location', 'point', 4326)->nullable();
+
+        $this->assertStringContainsString('insert into user_sdo_geom_metadata', implode("\n", $blueprint->toSql()));
     }
 
     public function test_spatial_index_keys_an_owner_qualified_table_by_its_bare_name(): void
@@ -487,6 +500,10 @@ class Oci8SchemaGrammarTest extends TestCase
             ->getMock();
         $connection->shouldReceive('getConfig')->with('username')->andReturn('laravel_oci8')->byDefault();
         $connection->shouldReceive('getSchema')->andReturn($schemaPrefix ?: 'laravel_oci8')->byDefault();
+        $connection->shouldReceive('pretending')->andReturn(false)->byDefault();
+        $connection->shouldReceive('scalar')
+            ->with("select sys_context('USERENV', 'CURRENT_SCHEMA') from dual", [], false)
+            ->andReturn('laravel_oci8')->byDefault();
 
         $grammar ??= $this->getGrammar($connection);
         $connection->shouldReceive('getSchemaGrammar')->andReturn($grammar);

@@ -1204,9 +1204,8 @@ class OracleGrammar extends Grammar
     /**
      * Get the owner and the bare name of the blueprint's table.
      *
-     * The owner is the one named in the table reference, else the connection's effective schema: the
-     * `prefix_schema`, else the session's current schema (set by `setSchema()` or the `schema` option),
-     * else the connected user.
+     * An explicit owner or `prefix_schema` takes precedence. Otherwise Oracle resolves the table
+     * against the write session's current schema. Use the tracked schema when pretending.
      *
      * @return array{0: string, 1: string}
      */
@@ -1216,7 +1215,10 @@ class OracleGrammar extends Grammar
         [$owner, $table] = $this->connection->getSchemaBuilder()->parseSchemaAndTable($reference);
 
         if (! str_contains($reference, '.')) {
-            $owner = $this->connection->getSchema();
+            // Another connection can switch the same cached OCI8 session.
+            $owner = $this->connection->getSchemaPrefix() !== '' || $this->connection->pretending()
+                ? $this->connection->getSchema()
+                : $this->connection->scalar("select sys_context('USERENV', 'CURRENT_SCHEMA') from dual", [], false);
         }
 
         return [(string) $owner, $table];

@@ -235,6 +235,27 @@ class SpatialColumnTest extends TestCase
         });
     }
 
+    #[Test]
+    public function a_schema_switch_on_a_shared_session_keeps_the_connected_users_metadata(): void
+    {
+        $this->assertOtherSchemaColumnKeepsOwnMetadata(function (): string {
+            config()->set('database.connections.oracle_reporting', $this->oracleConfig(['schema' => $this->secondOracleUsername()]));
+            DB::connection('oracle_reporting');
+
+            return DB::getDefaultConnection();
+        });
+    }
+
+    #[Test]
+    public function a_direct_schema_switch_keeps_the_connected_users_metadata(): void
+    {
+        $this->assertOtherSchemaColumnKeepsOwnMetadata(function (): string {
+            DB::statement('alter session set current_schema = '.$this->secondOracleUsername());
+
+            return DB::getDefaultConnection();
+        });
+    }
+
     /**
      * The connected user owns SPATIAL_PLACES.LOCATION with SRID 3857. The second user owns a table of the same
      * name, and a migration adds a LOCATION column with SRID 4326 to it through the session's current schema.
