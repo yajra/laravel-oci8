@@ -9,11 +9,14 @@ use Illuminate\Database\Query\Grammars\Grammar;
 use Illuminate\Database\Query\JoinLateralClause;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use JsonSerializable;
 use RuntimeException;
 use stdClass;
 use Yajra\Oci8\Oci8Connection;
 use Yajra\Oci8\OracleReservedWords;
+
+use function Illuminate\Support\enum_value;
 
 /**
  * @property Oci8Connection $connection
@@ -1287,44 +1290,142 @@ class OracleGrammar extends Grammar
     {
         $not = $where['not'] ? 'NOT ' : '';
 
-        return $not.$this->compileJsonContains(
-            $where['column'],
-            is_array($where['value']) ? $this->parameterize($where['value']) : $this->parameter($where['value']),
-            is_array($where['value']) ? count($where['value']) : 1
-        );
+        return $not.$this->compileJsonContains($where['column'], $where['value']);
     }
 
     /**
      * Compile a "JSON contains" statement into SQL.
      *
      * @param  string  $column
-     * @param  string  $value
-     * @param  int  $count  = 1
+     * @param  mixed  $value
      *
      * @throws RuntimeException
      */
-    protected function compileJsonContains($column, $value, int $count = 1): string
+    protected function compileJsonContains($column, $value): string
     {
         if (! $this->connection->isVersionAboveOrEqual('12c')) {
             throw new RuntimeException('JSON query operations require Oracle 12c or newer.');
         }
 
+        $values = is_array($value) ? $value : [$value];
+
+        if ($values === []) {
+            return '(1 = 1)';
+        }
+
+        [$jsonTable, $comparisons] = $this->compileJsonArrayComparisons($column, $values);
+        $conditions = array_map(
+            fn ($comparison) => 'EXISTS (SELECT 1 FROM '.$jsonTable.' jt WHERE '.$comparison.')',
+            $comparisons
+        );
+
+        if (count($conditions) === 1) {
+            return $conditions[0];
+        }
+
+        return '('.implode(' AND ', $conditions).')';
+    }
+
+    /**
+     * Compile a "where JSON overlaps" clause.
+     *
+     * @param  array  $where
+     */
+    protected function whereJsonOverlaps(Builder $query, $where): string
+    {
+        $not = $where['not'] ? 'NOT ' : '';
+
+        return $not.$this->compileJsonOverlaps($where['column'], $where['value']);
+    }
+
+    /**
+     * Compile a "JSON overlaps" statement into SQL.
+     *
+     * @param  string  $column
+     * @param  mixed  $value
+     * @throws RuntimeException
+     */
+    protected function compileJsonOverlaps($column, $value): string
+    {
+        if (! $this->connection->isVersionAboveOrEqual('12c')) {
+            throw new RuntimeException('JSON query operations require Oracle 12c or newer.');
+        }
+
+        $values = is_array($value) ? $value : [$value];
+
+        if ($values === []) {
+            return '(1 = 0)';
+        }
+
+        [$jsonTable, $conditions] = $this->compileJsonArrayComparisons($column, $values);
+
+        return 'EXISTS (SELECT 1 FROM '.$jsonTable.' jt WHERE '.implode(' OR ', $conditions).')';
+    }
+
+    /**
+     * Build a JSON array projection and type-aware comparisons for its elements.
+     */
+    protected function compileJsonArrayComparisons(string $column, array $values): array
+    {
+        $values = array_map(enum_value(...), $values);
+
+        $supportsClob = $this->connection->isVersionAboveOrEqual('18c');
+        $conditions = array_map(fn ($value) => $this->compileJsonScalarComparison($value, $supportsClob), $values);
+        $columns = $supportsClob
+            ? "value CLOB PATH '$', value_type VARCHAR2(7) PATH '$.type()'"
+            : "value VARCHAR2(4000) PATH '$', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH '$'";
+
+        if (array_filter($values, fn ($value) => is_int($value) || is_float($value))) {
+            $columns .= ", number_value NUMBER PATH '$'";
+        }
+
+        return [$this->compileJsonArrayTable($column, $columns), $conditions];
+    }
+
+    protected function compileJsonScalarComparison(mixed $value, bool $supportsClob): string
+    {
+        if ($value !== null && ! is_scalar($value) && ! $this->isExpression($value)) {
+            throw new InvalidArgumentException('Oracle JSON array comparisons only support scalar values, null, and SQL expressions.');
+        }
+
+        $parameter = $this->parameter($value);
+        $boundAsClob = is_string($value) && strlen($value) > 3999;
+        [$type, $token, $comparison] = match (true) {
+            is_int($value), is_float($value) => ['number', '[-0-9]', 'jt.number_value = '.$parameter],
+            is_bool($value) => ['boolean', '[tf]', "jt.value LIKE CASE WHEN ".$parameter." = '1' THEN 'true' ELSE 'false' END"],
+            $value === null => ['null', 'n', $parameter.' IS NULL'],
+            $value === '' => ['string', '"', 'jt.value IS NULL AND '.$parameter.' IS NULL'],
+            $supportsClob => ['string', '"', 'DBMS_LOB.COMPARE(jt.value, '.($boundAsClob ? $parameter : 'TO_CLOB('.$parameter.')').') = 0'],
+            $boundAsClob => ['string', '"', 'DBMS_LOB.COMPARE(TO_CLOB(jt.value), '.$parameter.') = 0'],
+            default => ['string', '"', 'jt.value = '.$parameter],
+        };
+
+        // Oracle 12c can project a wrapped JSON value, which retains the original token type.
+        $typeCheck = $supportsClob
+            ? "jt.value_type = '".$type."'"
+            : "REGEXP_LIKE(jt.wrapped_value, '^\\[[[:space:]]*".$token."')";
+
+        if (! $supportsClob && $type === 'string') {
+            // Escaping and the array wrapper can overflow VARCHAR2 even when the decoded string fits.
+            $typeCheck = '('.$typeCheck.' OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL))';
+        }
+
+        return '('.$typeCheck.' AND '.$comparison.')';
+    }
+
+    /**
+     * Compile a JSON array into a relational table.
+     */
+    protected function compileJsonArrayTable(string $column, string $columns): string
+    {
         $parts = explode('->', $column, 2);
         $field = $this->wrap($parts[0]);
 
-        if (count($parts) > 1) {
-            $jsonPath = '$.'.str_replace('->', '.', $parts[1]).'[*]';
-        } else {
-            $jsonPath = '$[*]';
-        }
+        $jsonPath = count($parts) > 1
+            ? $this->wrapJsonPath($parts[1].'[*]', '->')
+            : "'$[*]'";
 
-        $sql = 'EXISTS (SELECT 1 FROM JSON_TABLE('.$field.', \''.$jsonPath.'\' COLUMNS (value VARCHAR2(4000) PATH \'$\')) jt WHERE jt.value';
-
-        if ($count === 1) {
-            return $sql.'='.$value.')';
-        }
-
-        return $sql.' IN ('.$value.') HAVING COUNT(DISTINCT jt.value) = '.$count.')';
+        return 'JSON_TABLE('.$field.', '.$jsonPath.' COLUMNS ('.$columns.'))';
     }
 
     /**
@@ -1334,7 +1435,9 @@ class OracleGrammar extends Grammar
      */
     public function prepareBindingForJsonContains($binding): mixed
     {
-        return $binding;
+        return is_array($binding)
+            ? array_filter($binding, fn ($value) => ! $this->isExpression($value))
+            : $binding;
     }
 
     /**
