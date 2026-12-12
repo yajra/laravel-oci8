@@ -1,3 +1,27 @@
+## [13.16.0](https://github.com/yajra/laravel-oci8/compare/v13.15.3...v13.16.0) (2026-12-12)
+
+### Features
+
+* support spatial and vector columns and queries ([924f059](https://github.com/yajra/laravel-oci8/commit/924f059512a369e6c7d62e30b733c8ebe407b0a0))
+* support spatial and vector columns and queries ([#1054](https://github.com/yajra/laravel-oci8/issues/1054)) ([3fac848](https://github.com/yajra/laravel-oci8/commit/3fac84881ef52f54ea8f1e97b793d6476c801cdc))
+
+### Bug Fixes
+
+* keep existing spatial metadata when the index comes in a later migration ([fe9c9a0](https://github.com/yajra/laravel-oci8/commit/fe9c9a09607848cf0223366c1d2d412eab1c55e8))
+* refuse a spatial index on a table of another schema ([19ec53e](https://github.com/yajra/laravel-oci8/commit/19ec53e8865e33dcd2fd0a2ec540d0e8a394b350))
+* register spatial metadata with the column and drop vector indexes ([7058174](https://github.com/yajra/laravel-oci8/commit/7058174796ecc0f44eb4ef32976100747194ca1f))
+* resolve spatial metadata ownership from the Oracle write session ([0c7154c](https://github.com/yajra/laravel-oci8/commit/0c7154c897d1312010e61423b18ff8358665e7c0))
+* resolve spatial metadata ownership from the Oracle write session ([#1057](https://github.com/yajra/laravel-oci8/issues/1057)) ([5f0dd1c](https://github.com/yajra/laravel-oci8/commit/5f0dd1c20831259b233b53ec446578a2cb6cf980))
+* resolve the spatial owner from the session schema ([4bc88d0](https://github.com/yajra/laravel-oci8/commit/4bc88d0c834b60efafb9e338c98d680b98617d0e))
+
+### Tests
+
+* read the spatial point through its attributes ([48aef84](https://github.com/yajra/laravel-oci8/commit/48aef84d3d73be3d56082b81827b6f781f214701))
+
+### Documentation
+
+* list spatial and vector support in the compatibility tables ([a700144](https://github.com/yajra/laravel-oci8/commit/a70014491bf3eca76eb131fde5f3fc71947414cf))
+
 ## [13.15.3](https://github.com/yajra/laravel-oci8/compare/v13.15.2...v13.15.3) (2026-12-10)
 
 ### Bug Fixes
