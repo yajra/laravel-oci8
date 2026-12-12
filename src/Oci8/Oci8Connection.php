@@ -88,16 +88,14 @@ class Oci8Connection extends Connection
      */
     public function setSchema(string $schema): static
     {
-        $this->schema = $schema;
-        $sessionVars = [
-            'CURRENT_SCHEMA' => $schema,
-        ];
-
-        return $this->setSessionVars($sessionVars);
+        return $this->setSessionVars(['CURRENT_SCHEMA' => $schema]);
     }
 
     /**
      * Update oracle session variables.
+     *
+     * A successful CURRENT_SCHEMA change is also tracked as the connection's schema, whichever way it
+     * comes: setSchema(), the `schema` option or a direct call.
      */
     public function setSessionVars(array $sessionVars): static
     {
@@ -112,7 +110,11 @@ class Oci8Connection extends Connection
 
         if ($vars) {
             $sql = 'ALTER SESSION SET '.implode(' ', $vars);
-            $this->statement($sql);
+            $options = array_change_key_case($sessionVars, CASE_UPPER);
+
+            if ($this->statement($sql) && isset($options['CURRENT_SCHEMA']) && ! $this->pretending()) {
+                $this->schema = (string) $options['CURRENT_SCHEMA'];
+            }
         }
 
         return $this;

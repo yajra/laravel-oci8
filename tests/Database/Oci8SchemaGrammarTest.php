@@ -3,6 +3,7 @@
 namespace Yajra\Oci8\Tests\Database;
 
 use Illuminate\Database\Query\Expression;
+use Illuminate\Support\Fluent;
 use LogicException;
 use Mockery as m;
 use PHPUnit\Framework\TestCase;
@@ -198,6 +199,231 @@ class Oci8SchemaGrammarTest extends TestCase
         $blueprint->toSql();
     }
 
+    public function test_adding_geometry_and_geography_columns(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '19c'), 'places');
+        $blueprint->geometry('shape');
+        $blueprint->geography('location', 'point', 4326)->nullable()->invisible();
+
+        $statements = $blueprint->toSql();
+
+        $this->assertCount(4, $statements);
+        $this->assertSame('alter table "PLACES" add ( "SHAPE" mdsys.sdo_geometry not null )', $statements[0]);
+        $this->assertSame('alter table "PLACES" add ( "LOCATION" mdsys.sdo_geometry invisible null )', $statements[1]);
+        $this->assertStringContainsString("column_name = 'SHAPE'", $statements[2]);
+        $this->assertStringContainsString("column_name = 'LOCATION'", $statements[3]);
+    }
+
+    public function test_a_new_spatial_column_registers_its_declared_srid(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(prefix: 'app_', serverVersion: '19c'), 'places');
+        $blueprint->create();
+        $blueprint->id();
+        $blueprint->geography('location', 'point', 4326)->nullable();
+        $blueprint->geometry('outline');
+
+        $statements = $blueprint->toSql();
+        $location = preg_replace('/\s+/', ' ', $statements[1]);
+        $outline = preg_replace('/\s+/', ' ', $statements[2]);
+
+        $this->assertCount(3, $statements);
+        $this->assertStringStartsWith('create table "APP_PLACES"', $statements[0]);
+        $this->assertStringContainsString("select count(*) into geodetic from mdsys.cs_srs where srid = 4326 and wktext like 'GEOGCS%';", $location);
+        $this->assertStringContainsString("delete from user_sdo_geom_metadata where table_name = 'APP_PLACES' and column_name = 'LOCATION';", $location);
+        $this->assertStringContainsString("insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values ( 'APP_PLACES', 'LOCATION',", $location);
+        $this->assertStringContainsString('end, 4326 ); end;', $location);
+        $this->assertStringNotContainsString('create index', $location);
+        $this->assertStringNotContainsString('mdsys.cs_srs', $outline);
+        $this->assertStringContainsString("delete from user_sdo_geom_metadata where table_name = 'APP_PLACES' and column_name = 'OUTLINE';", $outline);
+        $this->assertStringContainsString('end, null ); end;', $outline);
+    }
+
+    public function test_a_spatial_column_indexed_in_the_same_blueprint_is_registered_once(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '19c'), 'places');
+        $blueprint->geography('location', 'point', 4326)->spatialIndex();
+
+        $statements = $blueprint->toSql();
+
+        $this->assertCount(2, $statements);
+        $this->assertSame(1, substr_count(implode("\n", $statements), 'insert into user_sdo_geom_metadata'));
+        $this->assertStringContainsString('create index', $statements[1]);
+    }
+
+    public function test_spatial_metadata_skips_changed_columns_other_types_and_other_schemas(): void
+    {
+        $connection = $this->getConnection(serverVersion: '19c');
+        $grammar = $connection->getSchemaGrammar();
+        $blueprint = new Blueprint($connection, 'places');
+        $foreign = $this->getConnection(schemaPrefix: 'reporting', serverVersion: '19c');
+        $foreignBlueprint = new Blueprint($foreign, 'places');
+
+        $changed = new Fluent(['column' => new Fluent(['type' => 'geography', 'name' => 'location', 'srid' => 4326, 'change' => true])]);
+        $text = new Fluent(['column' => new Fluent(['type' => 'string', 'name' => 'name'])]);
+        $spatial = new Fluent(['column' => new Fluent(['type' => 'geography', 'name' => 'location', 'srid' => 4326])]);
+
+        $this->assertNull($grammar->compileSpatialMetadata($blueprint, $changed));
+        $this->assertNull($grammar->compileSpatialMetadata($blueprint, $text));
+        $this->assertNull($foreign->getSchemaGrammar()->compileSpatialMetadata($foreignBlueprint, $spatial));
+        $this->assertStringContainsString('insert into user_sdo_geom_metadata', $grammar->compileSpatialMetadata($blueprint, $spatial));
+    }
+
+    public function test_spatial_metadata_follows_the_session_schema_of_an_unqualified_table(): void
+    {
+        $connection = $this->getConnection(serverVersion: '19c');
+        $connection->shouldReceive('getSchema')->andReturn('reporting');
+        $blueprint = new Blueprint($connection, 'places');
+        $blueprint->geography('location', 'point', 4326)->nullable();
+
+        $this->assertSame(['alter table "PLACES" add ( "LOCATION" mdsys.sdo_geometry null )'], $blueprint->toSql());
+
+        $indexed = new Blueprint($connection, 'places');
+        $indexed->spatialIndex('location', 'places_location_spx');
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('A spatial index on a table of schema REPORTING');
+
+        $indexed->toSql();
+    }
+
+    public function test_spatial_index_keys_an_owner_qualified_table_by_its_bare_name(): void
+    {
+        foreach (['places', 'laravel_oci8.places', 'LARAVEL_OCI8.PLACES'] as $table) {
+            $blueprint = new Blueprint($this->getConnection(prefix: 'app_', serverVersion: '19c'), $table);
+            $blueprint->spatialIndex('location', 'places_location_spx');
+
+            $plsql = preg_replace('/\s+/', ' ', $blueprint->toSql()[0]);
+
+            $this->assertStringContainsString("where table_name = 'APP_PLACES' and column_name = 'LOCATION'", $plsql, $table);
+            $this->assertStringNotContainsString("'LARAVEL_OCI8.", $plsql, $table);
+        }
+    }
+
+    public function test_spatial_index_refuses_an_owner_qualified_table_of_another_schema(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '19c'), 'reporting.places');
+        $blueprint->spatialIndex('location', 'places_location_spx');
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('A spatial index on a table of schema REPORTING needs that schema\'s own USER_SDO_GEOM_METADATA');
+
+        $blueprint->toSql();
+    }
+
+    public function test_adding_vector_columns(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '23ai'), 'embeddings');
+        $blueprint->vector('flexible')->nullable();
+        $blueprint->vector('fixed', 1536);
+
+        $this->assertSame([
+            'alter table "EMBEDDINGS" add ( "FLEXIBLE" vector null )',
+            'alter table "EMBEDDINGS" add ( "FIXED" vector(1536) not null )',
+        ], $blueprint->toSql());
+    }
+
+    public function test_vector_columns_require_oracle_23ai(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '21c'), 'embeddings');
+        $blueprint->vector('embedding', 3);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('The vector type requires Oracle 23ai or newer.');
+
+        $blueprint->toSql();
+    }
+
+    public function test_spatial_index_registers_geodetic_metadata_before_the_index(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '19c'), 'places');
+        $blueprint->geography('location', 'point', 4326)->nullable();
+        $blueprint->spatialIndex('location', 'places_location_spx');
+
+        $statements = $blueprint->toSql();
+        $plsql = preg_replace('/\s+/', ' ', $statements[1]);
+
+        $this->assertCount(2, $statements);
+        $this->assertStringContainsString("select count(*) into geodetic from mdsys.cs_srs where srid = 4326 and wktext like 'GEOGCS%';", $plsql);
+        $this->assertStringContainsString("delete from user_sdo_geom_metadata where table_name = 'PLACES' and column_name = 'LOCATION';", $plsql);
+        $this->assertStringContainsString("insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values ( 'PLACES', 'LOCATION',", $plsql);
+        $this->assertStringContainsString('end, 4326 );', $plsql);
+        $this->assertStringContainsString("execute immediate 'create index \"PLACES_LOCATION_SPX\" on \"PLACES\" ( \"LOCATION\" ) indextype is mdsys.spatial_index_v2';", $plsql);
+        $this->assertLessThan(strpos($plsql, 'execute immediate'), strpos($plsql, 'insert into user_sdo_geom_metadata'));
+    }
+
+    public function test_spatial_index_in_a_later_migration_keeps_existing_metadata(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(prefix: 'app_', serverVersion: '11g'), 'shapes');
+        $blueprint->spatialIndex('outline', 'shapes_outline_spx');
+
+        $plsql = preg_replace('/\s+/', ' ', $blueprint->toSql()[0]);
+
+        $this->assertStringNotContainsString('mdsys.cs_srs', $plsql);
+        $this->assertStringNotContainsString('delete from user_sdo_geom_metadata', $plsql);
+        $this->assertStringContainsString("insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) select 'APP_SHAPES', 'OUTLINE', case when geodetic > 0", $plsql);
+        $this->assertStringContainsString("end, null from dual where not exists ( select 1 from user_sdo_geom_metadata where table_name = 'APP_SHAPES' and column_name = 'OUTLINE' );", $plsql);
+        $this->assertStringContainsString("indextype is mdsys.spatial_index'", $plsql);
+        $this->assertLessThan(strpos($plsql, 'execute immediate'), strpos($plsql, 'insert into user_sdo_geom_metadata'));
+    }
+
+    public function test_spatial_index_refuses_a_table_of_another_schema(): void
+    {
+        $connection = $this->getConnection(schemaPrefix: 'reporting', serverVersion: '19c');
+        $connection->shouldReceive('getConfig')->with('username')->andReturn('laravel_oci8');
+        $blueprint = new Blueprint($connection, 'places');
+        $blueprint->spatialIndex('location', 'places_location_spx');
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('A spatial index on a table of schema REPORTING needs that schema\'s own USER_SDO_GEOM_METADATA');
+
+        $blueprint->toSql();
+    }
+
+    public function test_spatial_index_accepts_the_connected_user_as_schema_prefix(): void
+    {
+        $connection = $this->getConnection(schemaPrefix: 'Laravel_Oci8', serverVersion: '19c');
+        $connection->shouldReceive('getConfig')->with('username')->andReturn('laravel_oci8');
+        $blueprint = new Blueprint($connection, 'places');
+        $blueprint->spatialIndex('location', 'places_location_spx');
+
+        $plsql = preg_replace('/\s+/', ' ', $blueprint->toSql()[0]);
+
+        $this->assertStringContainsString("table_name = 'PLACES' and column_name = 'LOCATION'", $plsql);
+        $this->assertStringContainsString('on "LARAVEL_OCI8"."PLACES" ( "LOCATION" )', $plsql);
+    }
+
+    public function test_spatial_index_covers_one_column(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '19c'), 'places');
+        $blueprint->spatialIndex(['a', 'b'], 'places_ab_spx');
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('An Oracle spatial index covers exactly one column.');
+
+        $blueprint->toSql();
+    }
+
+    public function test_vector_index_uses_neighbor_partitions_on_cosine_distance(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '23ai'), 'embeddings');
+        $blueprint->vectorIndex('embedding', 'embeddings_embedding_vix');
+
+        $this->assertSame([
+            'create vector index "EMBEDDINGS_EMBEDDING_VIX" on "EMBEDDINGS" ( "EMBEDDING" ) organization neighbor partitions distance cosine',
+        ], $blueprint->toSql());
+    }
+
+    public function test_vector_indexes_require_oracle_23ai(): void
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '21c'), 'embeddings');
+        $blueprint->vectorIndex('embedding', 'embeddings_embedding_vix');
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Vector indexes require Oracle 23ai or newer.');
+
+        $blueprint->toSql();
+    }
+
     public function test_full_text_index_names_a_long_preference_within_30_characters(): void
     {
         $blueprint = new Blueprint($this->getConnection(), 'articles');
@@ -259,12 +485,14 @@ class Oci8SchemaGrammarTest extends TestCase
             ->shouldReceive('isVersionAboveOrEqual')->andReturnUsing(fn ($version) => version_compare($version, $serverVersion, '<='))
             ->shouldReceive('isMaria')->andReturn(false)
             ->getMock();
+        $connection->shouldReceive('getConfig')->with('username')->andReturn('laravel_oci8')->byDefault();
+        $connection->shouldReceive('getSchema')->andReturn($schemaPrefix ?: 'laravel_oci8')->byDefault();
 
         $grammar ??= $this->getGrammar($connection);
-        $builder ??= $this->getBuilder();
+        $connection->shouldReceive('getSchemaGrammar')->andReturn($grammar);
+        $builder ??= new OracleBuilder($connection);
 
         return $connection
-            ->shouldReceive('getSchemaGrammar')->andReturn($grammar)
             ->shouldReceive('getSchemaBuilder')->andReturn($builder)
             ->getMock();
     }
@@ -1225,6 +1453,16 @@ class Oci8SchemaGrammarTest extends TestCase
 
         $this->assertCount(1, $statements);
         $this->assertSame('drop index "USERS_LOCATION_SPATIALINDEX"', $statements[0]);
+    }
+
+    public function test_drop_vector_index()
+    {
+        $blueprint = new Blueprint($this->getConnection(serverVersion: '23ai'), 'reviews');
+        $blueprint->dropVectorIndex('review_embedding_idx');
+        $statements = $blueprint->toSql();
+
+        $this->assertCount(1, $statements);
+        $this->assertSame('drop index "REVIEW_EMBEDDING_IDX"', $statements[0]);
     }
 
     public function test_rename_table()
