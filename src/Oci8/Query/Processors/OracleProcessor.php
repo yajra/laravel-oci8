@@ -225,6 +225,7 @@ class OracleProcessor extends Processor
                 ] : null,
                 'length' => $length,
                 'precision' => $precision,
+                'places' => $places,
             ];
         }, $results);
     }
