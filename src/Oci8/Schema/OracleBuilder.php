@@ -95,7 +95,10 @@ class OracleBuilder extends Builder
      */
     public function dropAllTables(): void
     {
-        $this->ctxDdlPreferences->dropAllPreferences();
+        if ($this->ctxDdlPreferences->checkIfCtxsysIsEnabled()) {
+            $this->ctxDdlPreferences->dropAllPreferences();
+        }
+
         $this->connection->statement($this->grammar->compileDropAllTables());
     }
 

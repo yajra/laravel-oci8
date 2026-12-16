@@ -68,6 +68,38 @@ class DatabaseWipeTest extends TestCase
     }
 
     #[Test]
+    public function wiping_tables_removes_their_spatial_metadata_and_keeps_view_metadata(): void
+    {
+        if (DB::connection()->getDriverName() !== 'oracle' || ! Schema::hasView('mdsys.user_sdo_geom_metadata')) {
+            $this->markTestSkipped('This test requires Oracle Spatial.');
+        }
+
+        Schema::create('wipe_users', function (Blueprint $table): void {
+            $table->geometry('location')->nullable();
+        });
+        DB::statement('create view wipe_users_view as select cast(null as mdsys.sdo_geometry) as location from dual');
+
+        try {
+            DB::statement("insert into mdsys.user_sdo_geom_metadata (table_name, column_name, diminfo, srid)
+                select 'WIPE_USERS_VIEW', column_name, diminfo, srid from mdsys.user_sdo_geom_metadata where table_name = 'WIPE_USERS'");
+
+            $metadata = fn () => DB::table('mdsys.user_sdo_geom_metadata')
+                ->whereIn('table_name', ['WIPE_USERS', 'WIPE_USERS_VIEW'])
+                ->orderBy('table_name')
+                ->pluck('table_name')
+                ->all();
+
+            $this->assertSame(['WIPE_USERS', 'WIPE_USERS_VIEW'], $metadata());
+
+            $this->artisan('db:wipe', ['--force' => true])->assertExitCode(0);
+
+            $this->assertSame(['WIPE_USERS_VIEW'], $metadata());
+        } finally {
+            DB::statement("delete from mdsys.user_sdo_geom_metadata where table_name in ('WIPE_USERS', 'WIPE_USERS_VIEW')");
+        }
+    }
+
+    #[Test]
     public function it_can_wipe_views_when_requested(): void
     {
         Schema::create('wipe_users', function (Blueprint $table) {

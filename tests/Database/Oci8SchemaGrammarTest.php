@@ -3,9 +3,11 @@
 namespace Yajra\Oci8\Tests\Database;
 
 use Illuminate\Database\Query\Expression;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Fluent;
 use LogicException;
 use Mockery as m;
+use PDOException;
 use PHPUnit\Framework\TestCase;
 use Yajra\Oci8\Oci8Connection as Connection;
 use Yajra\Oci8\Query\Processors\OracleProcessor;
@@ -504,6 +506,9 @@ class Oci8SchemaGrammarTest extends TestCase
         $connection->shouldReceive('scalar')
             ->with("select sys_context('USERENV', 'CURRENT_SCHEMA') from dual", [], false)
             ->andReturn('laravel_oci8')->byDefault();
+        $connection->shouldReceive('scalar')
+            ->with(m::pattern('/from mdsys\.user_sdo_geom_metadata/i'), m::type('array'), false)
+            ->andReturn(null)->byDefault();
 
         $grammar ??= $this->getGrammar($connection);
         $connection->shouldReceive('getSchemaGrammar')->andReturn($grammar);
@@ -1135,6 +1140,73 @@ class Oci8SchemaGrammarTest extends TestCase
 
         $this->assertEquals(1, count($statements));
         $this->assertEquals('drop table "USERS"', $statements[0]);
+    }
+
+    public function test_dropping_an_owner_qualified_spatial_table_cleans_up_its_prefixed_name(): void
+    {
+        $connection = $this->getConnection(prefix: 'app_');
+        $connection->shouldReceive('scalar')
+            ->with(m::pattern('/from mdsys\.user_sdo_geom_metadata/i'), ['APP_PLACES'], false)
+            ->andReturn(1);
+        $blueprint = new Blueprint($connection, 'laravel_oci8.places');
+        $blueprint->drop();
+
+        $sql = implode(' ', $blueprint->toSql());
+
+        $this->assertStringContainsString('drop table "LARAVEL_OCI8"."APP_PLACES"', $sql);
+        $this->assertStringContainsString("delete from mdsys.user_sdo_geom_metadata where table_name = 'APP_PLACES'", $sql);
+    }
+
+    public function test_dropping_a_foreign_table_skips_the_login_users_metadata(): void
+    {
+        foreach ([['reporting.places', ''], ['places', 'reporting']] as [$table, $schema]) {
+            $connection = $this->getConnection(schemaPrefix: $schema);
+            $connection->shouldNotReceive('scalar');
+            $blueprint = new Blueprint($connection, $table);
+            $blueprint->drop();
+
+            $this->assertSame(['drop table "REPORTING"."PLACES"'], $blueprint->toSql());
+        }
+    }
+
+    public function test_a_drop_works_without_the_optional_spatial_view(): void
+    {
+        $connection = $this->getConnection();
+        $connection->shouldReceive('scalar')->once()
+            ->with(m::pattern('/from mdsys\.user_sdo_geom_metadata/i'), ['USERS'], false)
+            ->andThrow(new QueryException('oracle', 'select 1', [], new PDOException('ORA-00942', 942)));
+        $blueprint = new Blueprint($connection, 'users');
+        $blueprint->drop();
+
+        $this->assertSame(['drop table "USERS"'], $blueprint->toSql());
+    }
+
+    public function test_a_spatial_lookup_does_not_suppress_other_database_errors(): void
+    {
+        $connection = $this->getConnection();
+        $connection->shouldReceive('scalar')
+            ->with(m::pattern('/from mdsys\.user_sdo_geom_metadata/i'), ['USERS'], false)
+            ->andThrow(new QueryException('oracle', 'select 1', [], new PDOException('ORA-01031', 1031)));
+        $blueprint = new Blueprint($connection, 'users');
+        $blueprint->dropIfExists();
+
+        $this->expectException(QueryException::class);
+        $this->expectExceptionCode(1031);
+
+        $blueprint->toSql();
+    }
+
+    public function test_dropping_columns_after_a_session_schema_change_skips_the_login_users_metadata(): void
+    {
+        $connection = $this->getConnection();
+        $connection->shouldReceive('scalar')
+            ->with("select sys_context('USERENV', 'CURRENT_SCHEMA') from dual", [], false)
+            ->andReturn('REPORTING');
+        $connection->shouldNotReceive('scalar')->with(m::pattern('/user_sdo_geom_metadata/i'), m::any(), false);
+        $blueprint = new Blueprint($connection, 'places');
+        $blueprint->dropColumn('location');
+
+        $this->assertSame(['alter table "PLACES" drop ( "LOCATION" )'], $blueprint->toSql());
     }
 
     public function test_compile_schemas_method()
@@ -2345,6 +2417,35 @@ class Oci8SchemaGrammarTest extends TestCase
             END;';
 
         $this->assertEquals($expected, $statement);
+    }
+
+    public function test_drop_all_tables_cleans_up_only_tables_dropped_by_the_loop(): void
+    {
+        $connection = $this->getConnection();
+        $connection->shouldReceive('scalar')
+            ->with(m::pattern("/from mdsys\\.user_sdo_geom_metadata where sys_context\\('USERENV', 'CURRENT_SCHEMA'\\) = user/i"), [], false)
+            ->andReturn(1);
+
+        $sql = $connection->getSchemaGrammar()->compileDropAllTables();
+
+        $this->assertMatchesRegularExpression(
+            '/CASCADE CONSTRAINTS PURGE.*?;\s*delete from mdsys\.user_sdo_geom_metadata where table_name = c\.table_name;\s*end loop;/i',
+            $sql
+        );
+    }
+
+    public function test_drop_all_tables_works_without_oracle_text_or_spatial(): void
+    {
+        $connection = $this->getConnection();
+        $connection->shouldReceive('select')->with(m::pattern('/CTXSYS/'))->andReturn([]);
+        $connection->shouldReceive('statement')->once()->andReturnUsing(function (string $sql) {
+            $this->assertStringContainsString('DROP TABLE', $sql);
+            $this->assertStringNotContainsStringIgnoringCase('user_sdo_geom_metadata', $sql);
+
+            return true;
+        });
+
+        $connection->getSchemaBuilder()->dropAllTables();
     }
 
     public function test_compile_enable_foreign_key_constraints_quotes_identifiers()
