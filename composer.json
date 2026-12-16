@@ -1,5 +1,5 @@
 {
-    "name": "mintalicious/laravel-oci8",
+    "name": "yajra/laravel-oci8",
     "description": "Oracle DB driver for Laravel via OCI8",
     "keywords": [
         "yajra",
