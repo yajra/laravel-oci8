@@ -104,35 +104,6 @@ class BlobFileTest extends TestCase
     }
 
     #[Test]
-    public function it_redacts_mixed_insert_lob_bindings_in_the_raw_query_log(): void
-    {
-        if ($this->isPgsql() || $this->isMariaDb()) {
-            $this->markTestSkipped('insertLob is Oracle-specific.');
-        }
-
-        Schema::table('blob_files', function (Blueprint $table) {
-            $table->binary('thumbnail')->nullable();
-        });
-
-        DB::enableQueryLog();
-        $stream = fopen('data://text/plain,private-payload', 'r');
-
-        try {
-            DB::table('blob_files')->insertLob(
-                ['filename' => 'mixed.bin', 'contents' => $stream],
-                ['thumbnail' => 'preview']
-            );
-        } finally {
-            fclose($stream);
-        }
-
-        $log = DB::getRawQueryLog();
-        $sql = end($log)['raw_query'];
-        $this->assertStringContainsString("'mixed.bin'", $sql);
-        $this->assertStringContainsString("'[LOB]'", $sql);
-    }
-
-    #[Test]
     public function it_can_insert_and_get_a_stream_stored_in_a_blob(): void
     {
         $contents = str_repeat("\x00\xFFLaravel OCI8 BLOB\x10", 3000);

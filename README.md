@@ -330,7 +330,6 @@ The tables below cover Laravel 13 builder operations whose behavior depends on t
 | Supported | JSON path updates | Requires Oracle 19c+. Only one path per JSON column may be updated in one call. |
 | Supported | `delete()` and joined deletes | Joined deletes depend on Oracle's key-preserved join-view rules. |
 | Supported | `truncate()` and `OracleGrammar::cascadeOnTruncate()` | `TRUNCATE ... CASCADE` requires Oracle 12c+; the cascade flag is ignored on older versions. |
-| Supported | Oracle-specific `insertLob()` and `updateLob()` | Handles `BLOB` / `CLOB` values through OCI8 LOB bindings. |
 | Supported | Vector helpers: `selectVectorDistance()`, `whereVectorSimilarTo()`, `whereVectorDistanceLessThan()`, and `orderByVectorDistance()` | Require Oracle 23ai+. Compiled to `VECTOR_DISTANCE(column, TO_VECTOR(?), COSINE)`, the cosine distance Laravel uses on PostgreSQL and MariaDB; the query vector is bound as JSON text. |
 | Unsupported | `insertOrIgnoreReturning()` and `insertOrIgnoreUsing()` | No Oracle compiler is provided for these Laravel operations. |
 | Unsupported | `whereJsonOverlaps()`, `whereJsonDoesntOverlap()`, and their `orWhere...` variants | JSON overlap predicates are not implemented. |

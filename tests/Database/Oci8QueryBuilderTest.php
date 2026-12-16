@@ -2867,34 +2867,6 @@ class Oci8QueryBuilderTest extends TestCase
         $this->assertTrue($result);
     }
 
-    public function test_insert_lob_method()
-    {
-        $builder = $this->getBuilder();
-        $builder->getProcessor()
-            ->shouldReceive('saveLob')
-            ->once()
-            ->with($builder,
-                'insert into "USERS" ("EMAIL", "MYBLOB") values (?, EMPTY_BLOB()) returning "MYBLOB", "ID" into ?, ?',
-                ['foo'], ['test data'])
-            ->andReturn(1);
-        $result = $builder->from('users')->insertLob(['email' => 'foo'], ['myblob' => 'test data'], 'id');
-        $this->assertEquals(1, $result);
-    }
-
-    public function test_insert_only_lob_method()
-    {
-        $builder = $this->getBuilder();
-        $builder->getProcessor()
-            ->shouldReceive('saveLob')
-            ->once()
-            ->with($builder,
-                'insert into "USERS" ("MYBLOB") values (EMPTY_BLOB()) returning "MYBLOB", "ID" into ?, ?', [],
-                ['test data'])
-            ->andReturn(1);
-        $result = $builder->from('users')->insertLob([], ['myblob' => 'test data'], 'id');
-        $this->assertEquals(1, $result);
-    }
-
     public function test_update_method()
     {
         $builder = $this->getBuilder();
@@ -3111,40 +3083,6 @@ class Oci8QueryBuilderTest extends TestCase
             ->andReturn(2);
         $result = $builder->from('users')->upsert([['email' => 'foo', 'name' => 'bar'], ['name' => 'bar2', 'email' => 'foo2']], 'email', ['name']);
         $this->assertEquals(2, $result);
-    }
-
-    public function test_update_lob_method()
-    {
-        $builder = $this->getBuilder();
-        $builder->getProcessor()
-            ->shouldReceive('saveLob')
-            ->once()
-            ->with($builder,
-                'update "USERS" set "EMAIL" = ?, "MYBLOB" = EMPTY_BLOB() where "ID" = ? returning "MYBLOB", "ID" into ?, ?',
-                ['foo', 1],
-                ['test data'])
-            ->andReturn(1);
-        $result = $builder->from('users')
-            ->where('id', '=', 1)
-            ->updateLob(['email' => 'foo'], ['myblob' => 'test data'], 'id');
-        $this->assertEquals(1, $result);
-    }
-
-    public function test_update_only_lob_method()
-    {
-        $builder = $this->getBuilder();
-        $builder->getProcessor()
-            ->shouldReceive('saveLob')
-            ->once()
-            ->with($builder,
-                'update "USERS" set "MYBLOB" = EMPTY_BLOB() where "ID" = ? returning "MYBLOB", "ID" into ?, ?',
-                [1],
-                ['test data'])
-            ->andReturn(1);
-        $result = $builder->from('users')
-            ->where('id', '=', 1)
-            ->updateLob([], ['myblob' => 'test data'], 'id');
-        $this->assertEquals(1, $result);
     }
 
     public function test_update_method_with_joins()
