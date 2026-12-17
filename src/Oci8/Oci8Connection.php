@@ -2,6 +2,7 @@
 
 namespace Yajra\Oci8;
 
+use Closure;
 use Exception;
 use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
@@ -499,6 +500,43 @@ class Oci8Connection extends Connection
         return $this->setSessionVars(['NLS_COMP' => 'BINARY', 'NLS_SORT' => 'BINARY']);
     }
 
+    protected function run($query, $bindings, Closure $callback)
+    {
+        $offsets = [];
+        foreach ($bindings as $key => $value) {
+            if (is_resource($value) && get_resource_type($value) === 'stream') {
+                $offsets[$key] = stream_get_meta_data($value)['seekable'] ? ftell($value) : false;
+            }
+        }
+
+        if (! $offsets) {
+            return parent::run($query, $bindings, $callback);
+        }
+
+        // Laravel invokes the same callback again after reconnecting. Binding a LOB
+        // consumes its stream, so every offset must be restored before replay.
+        $failure = null;
+
+        return parent::run($query, $bindings, function ($query, $bindings) use ($callback, $offsets, &$failure) {
+            if ($failure !== null) {
+                foreach ($offsets as $key => $offset) {
+                    $stream = $bindings[$key];
+                    if ($offset === false || ! is_resource($stream) || @fseek($stream, $offset) !== 0 || ftell($stream) !== $offset) {
+                        throw $failure;
+                    }
+                }
+            }
+
+            try {
+                return $callback($query, $bindings);
+            } catch (Exception $e) {
+                $failure = $e;
+
+                throw $e;
+            }
+        });
+    }
+
     /**
      * Bind values to their parameters in the given statement.
      *
@@ -508,6 +546,12 @@ class Oci8Connection extends Connection
     public function bindValues($statement, $bindings): void
     {
         foreach ($bindings as $key => $value) {
+            if (is_resource($value)) {
+                $statement->bindValue(is_string($key) ? $key : $key + 1, $value, PDO::PARAM_LOB);
+
+                continue;
+            }
+
             $statement->bindValue(is_string($key) ? $key : $key + 1, $value, is_string($value) && strlen($value) > 3999 ? SQLT_CLOB : PDO::PARAM_STR);
         }
     }

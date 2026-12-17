@@ -1,5 +1,7 @@
 <?php
 
+use Yajra\Pdo\Oci8;
+
 return [
     'oracle' => [
         'driver' => 'oracle',
