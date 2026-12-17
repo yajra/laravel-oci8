@@ -1316,18 +1316,18 @@ class OracleGrammar extends Grammar
                 end";
 
         $metadata = $replace
-            ? "delete from user_sdo_geom_metadata where table_name = {$metadataTable} and column_name = {$metadataColumn};
-            insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values (
+            ? "delete from mdsys.user_sdo_geom_metadata where table_name = {$metadataTable} and column_name = {$metadataColumn};
+            insert into mdsys.user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values (
                 {$metadataTable},
                 {$metadataColumn},
                 {$diminfo},
                 {$sridValue}
             );"
-            : "insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid)
+            : "insert into mdsys.user_sdo_geom_metadata (table_name, column_name, diminfo, srid)
             select {$metadataTable}, {$metadataColumn}, {$diminfo}, {$sridValue}
             from dual
             where not exists (
-                select 1 from user_sdo_geom_metadata
+                select 1 from mdsys.user_sdo_geom_metadata
                 where table_name = {$metadataTable} and column_name = {$metadataColumn}
             );";
 
