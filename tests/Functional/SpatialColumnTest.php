@@ -2,6 +2,7 @@
 
 namespace Yajra\Oci8\Tests\Functional;
 
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -22,7 +23,7 @@ class SpatialColumnTest extends TestCase
     protected function tearDown(): void
     {
         Schema::dropIfExists('spatial_places');
-        DB::statement("delete from user_sdo_geom_metadata where table_name like '%SPATIAL_PLACES'");
+        DB::statement("delete from user_sdo_geom_metadata where table_name = 'SPATIAL_PLACES'");
 
         parent::tearDown();
     }
@@ -142,9 +143,7 @@ class SpatialColumnTest extends TestCase
     {
         // Oracle keeps USER_SDO_GEOM_METADATA rows after DROP TABLE: this one stands for a Cartesian
         // column of an earlier table of the same name.
-        DB::statement(
-            "insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values ('SPATIAL_PLACES', 'LOCATION', mdsys.sdo_dim_array(mdsys.sdo_dim_element('X', 0, 100, 0.005), mdsys.sdo_dim_element('Y', 0, 100, 0.005)), null)"
-        );
+        $this->insertCartesianMetadata();
 
         Schema::create('spatial_places', function (Blueprint $table): void {
             $table->id();
@@ -191,7 +190,83 @@ class SpatialColumnTest extends TestCase
             $this->assertSame('VALID', $index->domidx_opstatus, $reference);
 
             Schema::drop($reference);
-            DB::statement("delete from user_sdo_geom_metadata where table_name like '%SPATIAL_PLACES'");
+
+            $this->assertSame([], $this->spatialColumns(), $reference);
+        }
+    }
+
+    #[Test]
+    public function a_table_recreated_after_drop_if_exists_can_index_cartesian_points(): void
+    {
+        Schema::create('spatial_places', function (Blueprint $table): void {
+            $table->geography('location', 'point', 4326)->nullable();
+        });
+
+        Schema::dropIfExists('spatial_places');
+
+        // Raw DDL leaves the old SRID in place if the drop missed it. Indexing then fails with ORA-13365.
+        DB::statement('create table spatial_places (location mdsys.sdo_geometry)');
+        DB::statement('insert into spatial_places (location) values (mdsys.sdo_geometry(2001, null, mdsys.sdo_point_type(4, 7, null), null, null))');
+
+        Schema::table('spatial_places', function (Blueprint $table): void {
+            $table->spatialIndex('location');
+        });
+
+        $this->assertSame('VALID', DB::scalar(
+            "select domidx_opstatus from user_indexes where table_name = 'SPATIAL_PLACES' and index_type = 'DOMAIN'"
+        ));
+    }
+
+    #[Test]
+    public function dropping_columns_removes_only_their_spatial_metadata(): void
+    {
+        Schema::create('spatial_places', function (Blueprint $table): void {
+            $table->geography('location', 'point', 4326)->nullable();
+            $table->geometry('outline')->nullable();
+            $table->geometry('centroid')->nullable();
+        });
+        $this->assertSame(['CENTROID', 'LOCATION', 'OUTLINE'], $this->spatialColumns());
+
+        Schema::table('spatial_places', function (Blueprint $table): void {
+            $table->dropColumn(['location', 'outline']);
+        });
+
+        $this->assertSame(['CENTROID'], $this->spatialColumns());
+    }
+
+    #[Test]
+    public function a_failed_column_drop_keeps_the_spatial_metadata(): void
+    {
+        Schema::create('spatial_places', function (Blueprint $table): void {
+            $table->string('name');
+            $table->geometry('location')->nullable();
+        });
+
+        try {
+            Schema::table('spatial_places', function (Blueprint $table): void {
+                $table->dropColumn(['location', 'missing_column']);
+            });
+            $this->fail('Dropping a missing column should fail.');
+        } catch (QueryException $e) {
+            $this->assertStringContainsString('ORA-00904', $e->getMessage());
+        }
+
+        $this->assertSame(['LOCATION'], $this->spatialColumns());
+    }
+
+    #[Test]
+    public function drop_if_exists_preserves_the_metadata_of_a_view(): void
+    {
+        DB::statement('create view spatial_places as select mdsys.sdo_geometry(2001, null, mdsys.sdo_point_type(4, 7, null), null, null) as location from dual');
+
+        try {
+            $this->insertCartesianMetadata();
+
+            Schema::dropIfExists('spatial_places');
+
+            $this->assertSame(['LOCATION'], $this->spatialColumns());
+        } finally {
+            DB::statement('drop view spatial_places');
         }
     }
 
@@ -302,5 +377,19 @@ class SpatialColumnTest extends TestCase
             DB::purge('oracle_reporting');
             Schema::connection('second_connection')->dropIfExists('spatial_places');
         }
+    }
+
+    private function insertCartesianMetadata(): void
+    {
+        DB::statement(
+            "insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values ('SPATIAL_PLACES', 'LOCATION', mdsys.sdo_dim_array(mdsys.sdo_dim_element('X', 0, 100, 0.005), mdsys.sdo_dim_element('Y', 0, 100, 0.005)), null)"
+        );
+    }
+
+    private function spatialColumns(): array
+    {
+        return array_column(DB::select(
+            "select column_name from user_sdo_geom_metadata where table_name = 'SPATIAL_PLACES' order by column_name"
+        ), 'column_name');
     }
 }

@@ -3,6 +3,7 @@
 namespace Yajra\Oci8\Schema\Grammars;
 
 use Illuminate\Database\Query\Expression;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Database\Schema\Grammars\Grammar;
 use Illuminate\Support\Fluent;
@@ -548,7 +549,7 @@ class OracleGrammar extends Grammar
      */
     public function compileDrop(Blueprint $blueprint, Fluent $command): string
     {
-        return 'drop table '.$this->wrapTable($blueprint);
+        return $this->dropWithSpatialMetadata($blueprint, 'drop table '.$this->wrapTable($blueprint));
     }
 
     /**
@@ -556,9 +557,13 @@ class OracleGrammar extends Grammar
      */
     public function compileDropAllTables(): string
     {
+        $cleanup = $this->hasSpatialMetadata()
+            ? "\n            DELETE FROM mdsys.user_sdo_geom_metadata WHERE table_name = c.table_name;"
+            : '';
+
         return 'BEGIN
             FOR c IN (SELECT table_name FROM user_tables WHERE secondary = \'N\') LOOP
-            EXECUTE IMMEDIATE (\'DROP TABLE "\' || c.table_name || \'" CASCADE CONSTRAINTS PURGE\');
+            EXECUTE IMMEDIATE (\'DROP TABLE "\' || c.table_name || \'" CASCADE CONSTRAINTS PURGE\');'.$cleanup.'
             END LOOP;
 
             FOR s IN (SELECT sequence_name FROM user_sequences WHERE sequence_name NOT LIKE \'ISEQ$$_%\' ESCAPE \'\\\') LOOP
@@ -600,8 +605,10 @@ class OracleGrammar extends Grammar
     public function compileDropIfExists(Blueprint $blueprint, Fluent $command): string
     {
         $table = $this->wrapTable($blueprint);
+        $cleanup = $this->spatialMetadataCleanup($blueprint);
 
-        if ($this->connection->isVersionAboveOrEqual('23ai')) {
+        // A native IF EXISTS cannot tell us whether a table was dropped. Only clean up after a real drop.
+        if ($cleanup === '' && $this->connection->isVersionAboveOrEqual('23ai')) {
             return "drop table if exists {$table}";
         }
 
@@ -613,7 +620,7 @@ class OracleGrammar extends Grammar
             pragma exception_init(table_does_not_exist, -942);
             pragma exception_init(identifier_is_too_long, -972);
         begin
-            execute immediate {$statement};
+            execute immediate {$statement};{$cleanup}
         exception
             when table_does_not_exist or identifier_is_too_long then null;
         end;";
@@ -625,10 +632,73 @@ class OracleGrammar extends Grammar
     public function compileDropColumn(Blueprint $blueprint, Fluent $command): string
     {
         $columns = $this->wrapArray($command->columns);
+        $sql = 'alter table '.$this->wrapTable($blueprint).' drop ( '.implode(', ', $columns).' )';
 
-        $table = $this->wrapTable($blueprint);
+        return $this->dropWithSpatialMetadata($blueprint, $sql, $command->columns);
+    }
 
-        return 'alter table '.$table.' drop ( '.implode(', ', $columns).' )';
+    /**
+     * Keep ordinary DDL unchanged. A failed drop must leave the spatial metadata intact.
+     */
+    private function dropWithSpatialMetadata(Blueprint $blueprint, string $sql, array $columns = []): string
+    {
+        $cleanup = $this->spatialMetadataCleanup($blueprint, $columns);
+
+        if ($cleanup === '') {
+            return $sql;
+        }
+
+        return "begin
+            execute immediate {$this->getDefaultValue($sql)};{$cleanup}
+        end;";
+    }
+
+    /**
+     * Delete the whole table's metadata on DROP TABLE, or just the columns named in ALTER TABLE.
+     */
+    private function spatialMetadataCleanup(Blueprint $blueprint, array $columns = []): string
+    {
+        $table = $this->spatialMetadataTable($blueprint);
+
+        if ($table === null || ! $this->hasSpatialMetadata($table)) {
+            return '';
+        }
+
+        $sql = 'delete from mdsys.user_sdo_geom_metadata where table_name = '.$this->getDefaultValue($table);
+
+        if ($columns !== []) {
+            $names = array_map(fn (string $name) => $this->getDefaultValue(Str::upper($name)), $columns);
+            $sql .= ' and column_name in ('.implode(', ', $names).')';
+        }
+
+        return "\n            {$sql};";
+    }
+
+    /**
+     * Oracle Spatial is optional. Qualify its view so a local table cannot shadow the public synonym.
+     * The bulk drop uses unqualified names, so its session must also be in the connected user's schema.
+     */
+    private function hasSpatialMetadata(?string $table = null): bool
+    {
+        if ($this->connection->pretending()) {
+            return false;
+        }
+
+        $where = $table === null ? "sys_context('USERENV', 'CURRENT_SCHEMA') = user" : 'table_name = ?';
+
+        try {
+            return (bool) $this->connection->scalar(
+                "select 1 from mdsys.user_sdo_geom_metadata where {$where} and rownum = 1",
+                $table === null ? [] : [$table],
+                false
+            );
+        } catch (QueryException $e) {
+            if ($e->getCode() === 942) {
+                return false;
+            }
+
+            throw $e;
+        }
     }
 
     /**
@@ -1184,7 +1254,7 @@ class OracleGrammar extends Grammar
     }
 
     /**
-     * Get the quoted table name that keys the blueprint's table in USER_SDO_GEOM_METADATA.
+     * Get the table name that keys the blueprint's table in USER_SDO_GEOM_METADATA.
      *
      * The key is the bare table name, without its owner: the owner is implied by the USER_ view. Only the
      * owner can write that view (ALL_SDO_GEOM_METADATA takes no inserts), so null is returned when the
@@ -1198,7 +1268,7 @@ class OracleGrammar extends Grammar
             return null;
         }
 
-        return $this->quoteString(Str::upper($this->connection->getTablePrefix().$table));
+        return Str::upper($this->connection->getTablePrefix().$table);
     }
 
     /**
@@ -1234,7 +1304,8 @@ class OracleGrammar extends Grammar
     protected function spatialMetadata(string $metadataTable, string $column, mixed $srid, bool $replace): string
     {
         $srid = (int) $srid > 0 ? (int) $srid : null;
-        $metadataColumn = $this->quoteString(Str::upper($column));
+        $metadataTable = $this->getDefaultValue($metadataTable);
+        $metadataColumn = $this->getDefaultValue(Str::upper($column));
         $sridValue = $srid ?? 'null';
         $geodeticProbe = $srid === null
             ? ''
