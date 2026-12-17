@@ -1,3 +1,10 @@
+## [13.16.1](https://github.com/yajra/laravel-oci8/compare/v13.16.0...v13.16.1) (2026-12-17)
+
+### Bug Fixes
+
+* clean up spatial metadata after dropping tables and columns ([033cbd6](https://github.com/yajra/laravel-oci8/commit/033cbd6b0cb4aba11f04101544e376ceeaab7ba1)), closes [#1058](https://github.com/yajra/laravel-oci8/issues/1058)
+* clean up spatial metadata after dropping tables and columns ([#1060](https://github.com/yajra/laravel-oci8/issues/1060)) ([98f0c52](https://github.com/yajra/laravel-oci8/commit/98f0c52a4745cab33864a1f59cdd9cd5e677455a)), closes [#1058](https://github.com/yajra/laravel-oci8/issues/1058)
+
 ## [13.16.0](https://github.com/yajra/laravel-oci8/compare/v13.15.3...v13.16.0) (2026-12-12)
 
 ### Features
