@@ -4,8 +4,11 @@ namespace Yajra\Oci8\Connectors;
 
 use Illuminate\Database\Connectors\Connector;
 use Illuminate\Database\Connectors\ConnectorInterface;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Arr;
 use PDO;
+use RuntimeException;
+use Yajra\Oci8\Schema\OracleBuilder;
 use Yajra\Pdo\Oci8;
 
 class OracleConnector extends Connector implements ConnectorInterface
@@ -40,6 +43,37 @@ class OracleConnector extends Connector implements ConnectorInterface
         }
 
         return $this->createConnection($tns, $config, $options);
+    }
+
+    public function connectParallel(array &$config): PDO
+    {
+        $base = $config;
+        $base['database'] = $config['oracle_sid'];
+        if ($config['database'] === $config['username']) {
+            return $this->connect($base);
+        }
+
+        $user = OracleBuilder::databaseUser($config['database']);
+        $sql = 'SELECT COUNT(*) FROM ALL_USERS WHERE USERNAME = :username';
+        $statement = $this->connect($base)->prepare($sql);
+        $statement->execute([':username' => $user]);
+
+        // Laravel catches QueryException to provision a missing test database.
+        if ($statement->fetchColumn() === '0') {
+            throw new QueryException($config['name'], $sql, [$user], new RuntimeException("Oracle user $user does not exist."));
+        }
+
+        $config['schema_dump_owner'] = $base['username'];
+        $config['username'] = $user;
+        $config['password'] = OracleBuilder::databasePassword($user, $base['password']);
+        $config['prefix_schema'] = '';
+        $config['schema'] = $user;
+        foreach (['session', 'sessionVars'] as $key) {
+            $config[$key] = array_change_key_case($config[$key] ?? [], CASE_UPPER);
+            unset($config[$key]['CURRENT_SCHEMA']);
+        }
+
+        return $this->connect(array_replace($config, ['database' => $base['database']]));
     }
 
     /**

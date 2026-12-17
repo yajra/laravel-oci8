@@ -50,6 +50,7 @@ class OracleSchemaState extends SchemaState
             'LARAVEL_LOAD_HOST' => is_array($config['host']) ? $config['host'][0] : $config['host'],
             'LARAVEL_LOAD_PORT' => $config['port'] ?? '',
             'LARAVEL_LOAD_USER' => $config['username'],
+            'ORACLE_DUMP_OWNER' => $config['schema_dump_owner'] ?? $config['username'],
             'ORACLE_PASSWORD' => $config['password'],
             'ORACLE_SERVICE_NAME' => $config['service_name'],
             'LARAVEL_LOAD_DATABASE' => $config['database'],
@@ -64,7 +65,7 @@ class OracleSchemaState extends SchemaState
      */
     public function load($path)
     {
-        $command = 'imp "${:LARAVEL_LOAD_USER}"/"${:ORACLE_PASSWORD}"@"${:LARAVEL_LOAD_HOST}":"${:LARAVEL_LOAD_PORT}"/"${:ORACLE_SERVICE_NAME}" FILE="${:LARAVEL_LOAD_PATH}" FROMUSER="${:LARAVEL_LOAD_USER}" TOUSER="${:LARAVEL_LOAD_USER}"';
+        $command = 'imp "${:LARAVEL_LOAD_USER}"/"${:ORACLE_PASSWORD}"@"${:LARAVEL_LOAD_HOST}":"${:LARAVEL_LOAD_PORT}"/"${:ORACLE_SERVICE_NAME}" FILE="${:LARAVEL_LOAD_PATH}" FROMUSER="${:ORACLE_DUMP_OWNER}" TOUSER="${:LARAVEL_LOAD_USER}"';
 
         $this->makeProcess($command)
             ->mustRun(

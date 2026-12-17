@@ -226,3 +226,43 @@ jobs:
       - name: Run migrations
         run: php artisan migrate --force
         working-directory: /tmp/laravel-oci8-smoke
+
+      - name: Test Laravel parallel database isolation and cleanup
+        if: matrix.oracle == '21c' && matrix.php == 8.4
+        working-directory: /tmp/laravel-oci8-smoke
+        timeout-minutes: 10
+        run: |
+          composer require --dev brianium/paratest:^7 --with-all-dependencies --no-interaction --no-progress
+          docker exec -i -u oracle ${{ job.services.oracle.id }} bash -lc 'sqlplus -L -s system/oracle@XEPDB1' <<'SQL'
+          WHENEVER SQLERROR EXIT FAILURE
+          GRANT CREATE USER, DROP USER TO laravel_smoke;
+          GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE SEQUENCE, CREATE TRIGGER,
+                CREATE PROCEDURE, CREATE TYPE, UNLIMITED TABLESPACE TO laravel_smoke WITH ADMIN OPTION;
+          SQL
+
+          # Use the Oracle connection from .env instead of Laravel's SQLite test defaults.
+          sed -i '/name="DB_CONNECTION"/d; /name="DB_DATABASE"/d' phpunit.xml
+          mkdir -p tests/Parallel
+          for worker in 1 2; do
+            sed "s/class OracleParallelTest/class OracleParallel${worker}Test/" \
+              "$GITHUB_WORKSPACE/.github/tests/OracleParallelTest.php" > "tests/Parallel/OracleParallel${worker}Test.php"
+          done
+          # Artisan stops parsing its flags at the first ParaTest-only option (--processes).
+          php artisan test --parallel --recreate-databases --drop-databases --processes=2 \
+            tests/Parallel
+          test -s storage/framework/parallel-worker-1
+          test -s storage/framework/parallel-worker-2
+
+          docker exec -i -u oracle ${{ job.services.oracle.id }} bash -lc 'sqlplus -L -s system/oracle@XEPDB1' <<'SQL'
+          WHENEVER SQLERROR EXIT FAILURE
+          DECLARE
+            remaining NUMBER;
+          BEGIN
+            SELECT COUNT(*) INTO remaining FROM all_users
+              WHERE username IN ('LARAVEL_SMOKE_TEST_1', 'LARAVEL_SMOKE_TEST_2');
+            IF remaining <> 0 THEN
+              raise_application_error(-20001, 'Parallel worker users were not dropped');
+            END IF;
+          END;
+          /
+          SQL

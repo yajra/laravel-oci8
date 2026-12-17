@@ -4,7 +4,9 @@ namespace Yajra\Oci8;
 
 use Illuminate\Auth\AuthServiceProvider;
 use Illuminate\Database\Connection;
+use Illuminate\Support\ConfigurationUrlParser;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\ParallelTesting;
 use Illuminate\Support\ServiceProvider;
 use Yajra\Oci8\Auth\OracleUserProvider;
 use Yajra\Oci8\Connectors\OracleConnector as Connector;
@@ -13,6 +15,18 @@ class Oci8ServiceProvider extends ServiceProvider
 {
     public function boot(): void
     {
+        if (! empty($_SERVER['LARAVEL_PARALLEL_TESTING']) && ! ParallelTesting::option('without_databases')) {
+            $key = 'database.connections.'.config('database.default');
+            $config = (new ConfigurationUrlParser)->parseConfiguration(config($key, []));
+
+            // Laravel appends the process token to the logical database name.
+            if (($config['driver'] ?? null) === 'oracle') {
+                $config['oracle_sid'] = $config['database'];
+                $config['database'] = $config['username'];
+                config([$key => $config]);
+            }
+        }
+
         $this->publishes([
             __DIR__.'/../config/oracle.php' => config_path('oracle.php'),
         ], 'oracle');
@@ -39,7 +53,9 @@ class Oci8ServiceProvider extends ServiceProvider
             }
 
             $connector = new Connector;
-            $connection = $connector->connect($config);
+            $connection = array_key_exists('oracle_sid', $config)
+                ? $connector->connectParallel($config)
+                : $connector->connect($config);
             $db = new Oci8Connection($connection, $database, $prefix, $config);
 
             if (! empty($config['skip_session_vars'])) {
