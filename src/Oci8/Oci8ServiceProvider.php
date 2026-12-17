@@ -4,7 +4,9 @@ namespace Yajra\Oci8;
 
 use Illuminate\Auth\AuthServiceProvider;
 use Illuminate\Database\Connection;
+use Illuminate\Support\ConfigurationUrlParser;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\ParallelTesting;
 use Illuminate\Support\ServiceProvider;
 use Yajra\Oci8\Auth\OracleUserProvider;
 use Yajra\Oci8\Connectors\OracleConnector as Connector;
@@ -13,6 +15,31 @@ class Oci8ServiceProvider extends ServiceProvider
 {
     public function boot(): void
     {
+        if (! empty($_SERVER['LARAVEL_PARALLEL_TESTING']) && ! ParallelTesting::option('without_databases')) {
+            $name = config('database.default');
+            $key = 'database.connections.'.$name;
+            $config = (new ConfigurationUrlParser)->parseConfiguration(config($key, []));
+
+            // Laravel appends the process token to the logical database name.
+            if (($config['driver'] ?? null) === 'oracle') {
+                // Keep the provisioning credentials stable across Laravel's worker switches.
+                $config['name'] = $name;
+                $this->resolveDynamicConfig($config);
+                unset($config['dynamic']);
+
+                if (empty($config['username'])) {
+                    throw new \InvalidArgumentException('Parallel Oracle testing requires a provisioning username.');
+                }
+
+                $config['oracle_sid'] = $config['database'] ?? '';
+                $config['database'] = $config['username'];
+                config([$key => $config]);
+
+                // Another provider may have already resolved the connection with the SID.
+                $this->app['db']->purge($name);
+            }
+        }
+
         $this->publishes([
             __DIR__.'/../config/oracle.php' => config_path('oracle.php'),
         ], 'oracle');
@@ -25,6 +52,13 @@ class Oci8ServiceProvider extends ServiceProvider
         }
     }
 
+    private function resolveDynamicConfig(array &$config): void
+    {
+        if (! empty($config['dynamic'])) {
+            call_user_func_array($config['dynamic'], [&$config]);
+        }
+    }
+
     public function register(): void
     {
         if (file_exists(config_path('oracle.php'))) {
@@ -34,12 +68,12 @@ class Oci8ServiceProvider extends ServiceProvider
         }
 
         Connection::resolverFor('oracle', function ($connection, $database, $prefix, $config) {
-            if (! empty($config['dynamic'])) {
-                call_user_func_array($config['dynamic'], [&$config]);
-            }
+            $this->resolveDynamicConfig($config);
 
             $connector = new Connector;
-            $connection = $connector->connect($config);
+            $connection = array_key_exists('oracle_sid', $config)
+                ? $connector->connectParallel($config)
+                : $connector->connect($config);
             $db = new Oci8Connection($connection, $database, $prefix, $config);
 
             if (! empty($config['skip_session_vars'])) {
