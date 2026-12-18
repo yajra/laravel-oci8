@@ -231,12 +231,12 @@ class Oci8SchemaGrammarTest extends TestCase
         $this->assertCount(3, $statements);
         $this->assertStringStartsWith('create table "APP_PLACES"', $statements[0]);
         $this->assertStringContainsString("select count(*) into geodetic from mdsys.cs_srs where srid = 4326 and wktext like 'GEOGCS%';", $location);
-        $this->assertStringContainsString("delete from user_sdo_geom_metadata where table_name = 'APP_PLACES' and column_name = 'LOCATION';", $location);
-        $this->assertStringContainsString("insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values ( 'APP_PLACES', 'LOCATION',", $location);
+        $this->assertStringContainsString("delete from mdsys.user_sdo_geom_metadata where table_name = 'APP_PLACES' and column_name = 'LOCATION';", $location);
+        $this->assertStringContainsString("insert into mdsys.user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values ( 'APP_PLACES', 'LOCATION',", $location);
         $this->assertStringContainsString('end, 4326 ); end;', $location);
         $this->assertStringNotContainsString('create index', $location);
         $this->assertStringNotContainsString('mdsys.cs_srs', $outline);
-        $this->assertStringContainsString("delete from user_sdo_geom_metadata where table_name = 'APP_PLACES' and column_name = 'OUTLINE';", $outline);
+        $this->assertStringContainsString("delete from mdsys.user_sdo_geom_metadata where table_name = 'APP_PLACES' and column_name = 'OUTLINE';", $outline);
         $this->assertStringContainsString('end, null ); end;', $outline);
     }
 
@@ -248,7 +248,7 @@ class Oci8SchemaGrammarTest extends TestCase
         $statements = $blueprint->toSql();
 
         $this->assertCount(2, $statements);
-        $this->assertSame(1, substr_count(implode("\n", $statements), 'insert into user_sdo_geom_metadata'));
+        $this->assertSame(1, substr_count(implode("\n", $statements), 'insert into mdsys.user_sdo_geom_metadata'));
         $this->assertStringContainsString('create index', $statements[1]);
     }
 
@@ -267,7 +267,7 @@ class Oci8SchemaGrammarTest extends TestCase
         $this->assertNull($grammar->compileSpatialMetadata($blueprint, $changed));
         $this->assertNull($grammar->compileSpatialMetadata($blueprint, $text));
         $this->assertNull($foreign->getSchemaGrammar()->compileSpatialMetadata($foreignBlueprint, $spatial));
-        $this->assertStringContainsString('insert into user_sdo_geom_metadata', $grammar->compileSpatialMetadata($blueprint, $spatial));
+        $this->assertStringContainsString('insert into mdsys.user_sdo_geom_metadata', $grammar->compileSpatialMetadata($blueprint, $spatial));
     }
 
     public function test_spatial_metadata_follows_the_session_schema_of_an_unqualified_table(): void
@@ -298,7 +298,7 @@ class Oci8SchemaGrammarTest extends TestCase
         $blueprint = new Blueprint($connection, 'places');
         $blueprint->geography('location', 'point', 4326)->nullable();
 
-        $this->assertStringContainsString('insert into user_sdo_geom_metadata', implode("\n", $blueprint->toSql()));
+        $this->assertStringContainsString('insert into mdsys.user_sdo_geom_metadata', implode("\n", $blueprint->toSql()));
     }
 
     public function test_spatial_index_keys_an_owner_qualified_table_by_its_bare_name(): void
@@ -359,11 +359,11 @@ class Oci8SchemaGrammarTest extends TestCase
 
         $this->assertCount(2, $statements);
         $this->assertStringContainsString("select count(*) into geodetic from mdsys.cs_srs where srid = 4326 and wktext like 'GEOGCS%';", $plsql);
-        $this->assertStringContainsString("delete from user_sdo_geom_metadata where table_name = 'PLACES' and column_name = 'LOCATION';", $plsql);
-        $this->assertStringContainsString("insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values ( 'PLACES', 'LOCATION',", $plsql);
+        $this->assertStringContainsString("delete from mdsys.user_sdo_geom_metadata where table_name = 'PLACES' and column_name = 'LOCATION';", $plsql);
+        $this->assertStringContainsString("insert into mdsys.user_sdo_geom_metadata (table_name, column_name, diminfo, srid) values ( 'PLACES', 'LOCATION',", $plsql);
         $this->assertStringContainsString('end, 4326 );', $plsql);
         $this->assertStringContainsString("execute immediate 'create index \"PLACES_LOCATION_SPX\" on \"PLACES\" ( \"LOCATION\" ) indextype is mdsys.spatial_index_v2';", $plsql);
-        $this->assertLessThan(strpos($plsql, 'execute immediate'), strpos($plsql, 'insert into user_sdo_geom_metadata'));
+        $this->assertLessThan(strpos($plsql, 'execute immediate'), strpos($plsql, 'insert into mdsys.user_sdo_geom_metadata'));
     }
 
     public function test_spatial_index_in_a_later_migration_keeps_existing_metadata(): void
@@ -374,11 +374,11 @@ class Oci8SchemaGrammarTest extends TestCase
         $plsql = preg_replace('/\s+/', ' ', $blueprint->toSql()[0]);
 
         $this->assertStringNotContainsString('mdsys.cs_srs', $plsql);
-        $this->assertStringNotContainsString('delete from user_sdo_geom_metadata', $plsql);
-        $this->assertStringContainsString("insert into user_sdo_geom_metadata (table_name, column_name, diminfo, srid) select 'APP_SHAPES', 'OUTLINE', case when geodetic > 0", $plsql);
-        $this->assertStringContainsString("end, null from dual where not exists ( select 1 from user_sdo_geom_metadata where table_name = 'APP_SHAPES' and column_name = 'OUTLINE' );", $plsql);
+        $this->assertStringNotContainsString('delete from mdsys.user_sdo_geom_metadata', $plsql);
+        $this->assertStringContainsString("insert into mdsys.user_sdo_geom_metadata (table_name, column_name, diminfo, srid) select 'APP_SHAPES', 'OUTLINE', case when geodetic > 0", $plsql);
+        $this->assertStringContainsString("end, null from dual where not exists ( select 1 from mdsys.user_sdo_geom_metadata where table_name = 'APP_SHAPES' and column_name = 'OUTLINE' );", $plsql);
         $this->assertStringContainsString("indextype is mdsys.spatial_index'", $plsql);
-        $this->assertLessThan(strpos($plsql, 'execute immediate'), strpos($plsql, 'insert into user_sdo_geom_metadata'));
+        $this->assertLessThan(strpos($plsql, 'execute immediate'), strpos($plsql, 'insert into mdsys.user_sdo_geom_metadata'));
     }
 
     public function test_spatial_index_refuses_a_table_of_another_schema(): void
