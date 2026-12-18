@@ -1,3 +1,9 @@
+## [13.17.1](https://github.com/yajra/laravel-oci8/compare/v13.17.0...v13.17.1) (2026-12-18)
+
+### Bug Fixes
+
+* preserve nulls in batch BLOB inserts and upserts ([264dbfb](https://github.com/yajra/laravel-oci8/commit/264dbfb3e74762c83c745260689af4acea094872))
+
 ## [13.17.0](https://github.com/yajra/laravel-oci8/compare/v13.16.1...v13.17.0) (2026-12-18)
 
 ### Features
