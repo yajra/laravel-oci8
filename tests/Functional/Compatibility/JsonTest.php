@@ -464,6 +464,30 @@ class JsonTest extends TestCase
     }
 
     #[Test]
+    public function it_preserves_sql_expression_types_in_oracle_json_comparisons(): void
+    {
+        if (DB::connection()->getDriverName() !== 'oracle' || DB::connection()->isVersionBelow('12c')) {
+            $this->markTestSkipped('Requires Oracle JSON comparisons.');
+        }
+
+        DB::table('json_test')->insert([
+            ['id' => 1, 'options' => '[42]'],
+            ['id' => 2, 'options' => '["42"]'],
+        ]);
+
+        foreach (['whereJsonContains', 'whereJsonOverlaps'] as $method) {
+            foreach ([['42', 1], ['40 + 2', 1], ["'42'", 2]] as [$expression, $id]) {
+                $matches = DB::table('json_test')
+                    ->{$method}('options', DB::raw($expression))
+                    ->pluck('id')
+                    ->all();
+
+                $this->assertEquals([$id], $matches);
+            }
+        }
+    }
+
+    #[Test]
     public function it_distinguishes_json_numbers_from_numeric_strings_in_overlaps(): void
     {
         $connection = DB::connection();

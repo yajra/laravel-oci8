@@ -1344,7 +1344,7 @@ class OracleGrammar extends Grammar
         );
 
         if (count($conditions) === 1) {
-            return $conditions[0];
+            return reset($conditions);
         }
 
         return '('.implode(' AND ', $conditions).')';
@@ -1399,6 +1399,10 @@ class OracleGrammar extends Grammar
             ? "value CLOB PATH '$', value_type VARCHAR2(7) PATH '$.type()'"
             : "value VARCHAR2(4000) PATH '$', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH '$'";
 
+        if ($supportsClob && array_filter($values, $this->isExpression(...))) {
+            $columns .= ", wrapped_value CLOB FORMAT JSON WITH WRAPPER PATH '$'";
+        }
+
         if (array_filter($values, fn ($value) => is_int($value) || is_float($value))) {
             $columns .= ", number_value NUMBER PATH '$'";
         }
@@ -1408,7 +1412,16 @@ class OracleGrammar extends Grammar
 
     protected function compileJsonScalarComparison(mixed $value, bool $supportsClob): string
     {
-        if ($value !== null && ! is_scalar($value) && ! $this->isExpression($value)) {
+        if ($this->isExpression($value)) {
+            // Let Oracle encode the expression result with its SQL type intact.
+            $expression = $this->getValue($value);
+
+            return $supportsClob
+                ? '(DBMS_LOB.COMPARE(jt.wrapped_value, JSON_ARRAY('.$expression.' RETURNING CLOB)) = 0)'
+                : '(jt.wrapped_value = JSON_ARRAY('.$expression.'))';
+        }
+
+        if ($value !== null && ! is_scalar($value)) {
             throw new InvalidArgumentException('Oracle JSON array comparisons only support scalar values, null, and SQL expressions.');
         }
 
