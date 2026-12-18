@@ -224,6 +224,7 @@ To use, just update `auth.php` config and set the driver to `oracle`
 
 To write a file to an Oracle `BLOB` column, pass a readable PHP stream to Eloquent or the query builder.
 Laravel-OCI8 automatically binds the stream as `PDO::PARAM_LOB`, regardless of file size.
+Batch `insert()` and `upsert()` calls can mix streams and `null` in the same nullable `BLOB` column.
 
 For example, given a `blob_files` table with a `filename` column and a `$table->binary('contents')` column in your migration:
 
