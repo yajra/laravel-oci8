@@ -2793,6 +2793,26 @@ class Oci8QueryBuilderTest extends TestCase
         $this->assertTrue($result);
     }
 
+    public function test_batch_insert_types_only_nulls_in_columns_with_streams(): void
+    {
+        $builder = $this->getBuilder();
+        $stream = fopen('data://text/plain,payload', 'r');
+
+        try {
+            $builder->getConnection()->shouldReceive('insert')->once()->with(
+                'insert into "FILES" ("BODY", "LABEL", "NOTES") select to_blob(?), upper(\'first\'), ? from dual union all select ?, ?, ? from dual',
+                [null, null, $stream, 'second', null]
+            )->andReturn(true);
+
+            $this->assertTrue($builder->from('files')->insert([
+                ['body' => null, 'label' => new Raw("upper('first')"), 'notes' => null],
+                ['body' => $stream, 'label' => 'second', 'notes' => null],
+            ]));
+        } finally {
+            fclose($stream);
+        }
+    }
+
     public function test_insert_get_id_method()
     {
         $builder = $this->getBuilder();

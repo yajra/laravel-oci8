@@ -9,6 +9,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use PDOException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Yajra\Oci8\Oci8Connection;
 use Yajra\Oci8\Tests\TestCase;
@@ -22,7 +23,7 @@ class BlobFileTest extends TestCase
         Schema::create('blob_files', function (Blueprint $table) {
             $table->id();
             $table->string('filename');
-            $table->binary('contents');
+            $table->binary('contents')->nullable();
         });
     }
 
@@ -172,6 +173,59 @@ class BlobFileTest extends TestCase
         $this->assertIsString($storedContents);
         $this->assertSame(strlen($contents), strlen($storedContents));
         $this->assertSame(hash('sha256', $contents), hash('sha256', $storedContents));
+    }
+
+    public static function nullableBlobBatches(): array
+    {
+        return [
+            'insert, null first' => ['insert', true],
+            'insert, stream first' => ['insert', false],
+            'upsert, null first' => ['upsert', true],
+            'upsert, stream first' => ['upsert', false],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('nullableBlobBatches')]
+    public function it_can_write_a_batch_with_a_blob_stream_and_null(string $method, bool $nullFirst): void
+    {
+        $contents = "\x00\xFFLaravel OCI8 BLOB\x10";
+        $stream = fopen('php://temp', 'w+b');
+
+        try {
+            fwrite($stream, $contents);
+            rewind($stream);
+
+            $rows = [
+                ['id' => 1, 'filename' => 'missing.bin', 'contents' => null],
+                ['id' => 2, 'filename' => 'payload.bin', 'contents' => $stream],
+            ];
+            if (! $nullFirst) {
+                $rows = array_reverse($rows);
+            }
+
+            if ($method === 'upsert') {
+                DB::table('blob_files')->insert(['id' => 2, 'filename' => 'payload.bin']);
+                DB::table('blob_files')->upsert($rows, 'id', ['contents']);
+            } else {
+                DB::table('blob_files')->insert($rows);
+            }
+        } finally {
+            fclose($stream);
+        }
+
+        $files = DB::table('blob_files')->orderBy('id')->get();
+        $this->assertCount(2, $files);
+        $this->assertNull($files[0]->contents);
+        $stored = $files[1]->contents;
+
+        try {
+            $this->assertSame($contents, is_resource($stored) ? stream_get_contents($stored) : $stored);
+        } finally {
+            if (is_resource($stored)) {
+                fclose($stored);
+            }
+        }
     }
 
     #[Test]
