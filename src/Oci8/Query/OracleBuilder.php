@@ -10,6 +10,46 @@ use Yajra\Oci8\Query\Processors\OracleProcessor;
 
 class OracleBuilder extends Builder
 {
+    public function whereRowValues($columns, $operator, $values, $boolean = 'and')
+    {
+        if (count($columns) < 2 || count($columns) !== count($values)
+            || ! in_array($operator, ['<', '<=', '>', '>='], true)
+            || ! $this->containsRowPseudocolumn($columns, $values)) {
+            return parent::whereRowValues($columns, $operator, $values, $boolean);
+        }
+
+        // Each OR branch repeats the preceding equality bindings. The parent
+        // adds the complete tuple for the final branch.
+        $values = array_values($values);
+        for ($length = 1; $length < count($values); $length++) {
+            $this->addBinding($this->cleanBindings(array_slice($values, 0, $length)));
+        }
+
+        parent::whereRowValues($columns, $operator, $values, $boolean);
+        $this->wheres[array_key_last($this->wheres)]['inline'] = true;
+
+        return $this;
+    }
+
+    protected function containsRowPseudocolumn(array $columns, array $values): bool
+    {
+        foreach ($values as $value) {
+            if ($this->grammar->isExpression($value)) {
+                $columns[] = $value;
+            }
+        }
+
+        $pattern = '/\b(?:rownum|rowid|level|ora_rowscn|connect_by_isleaf|connect_by_iscycle)\b/i';
+
+        foreach ($columns as $column) {
+            if (preg_match($pattern, (string) $this->grammar->wrap($column))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * Insert a new record and get the value of the primary key.
      */
