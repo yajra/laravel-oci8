@@ -1,3 +1,14 @@
+## [13.17.0](https://github.com/yajra/laravel-oci8/compare/v13.16.1...v13.17.0) (2026-12-18)
+
+### Features
+
+* automatic blob handling ([5d4717b](https://github.com/yajra/laravel-oci8/commit/5d4717bc8c94a90c9e47ff5278dd3dddf815696a))
+
+### Bug Fixes
+
+* pint :robot: ([2175c0d](https://github.com/yajra/laravel-oci8/commit/2175c0d78586fd434b550241495a609aa68ff42c))
+* qualify the Oracle spatial metadata view during registration ([69788f7](https://github.com/yajra/laravel-oci8/commit/69788f7b828dc23abba2bd8e4c1f1ccd0200e633))
+
 ## [13.16.1](https://github.com/yajra/laravel-oci8/compare/v13.16.0...v13.16.1) (2026-12-17)
 
 ### Bug Fixes
