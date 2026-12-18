@@ -97,6 +97,9 @@ This will copy the configuration file to `config/oracle.php`.
     'expire_time'    => env('DB_EXPIRE_TIME', '0'), // 19c and above only
     'dynamic'        => [],
     'max_name_len'   => env('ORA_MAX_NAME_LEN', 30),
+    'options'        => [
+        \Yajra\Pdo\Oci8::ATTR_BLOB_AS_STREAM => env('DB_BLOB_AS_STREAM', false),
+    ],
 ],
 ```
 
@@ -217,6 +220,49 @@ To use, just update `auth.php` config and set the driver to `oracle`
     ],
 ]
 ```
+## Automatic BLOB handling
+
+To write a file to an Oracle `BLOB` column, pass a readable PHP stream to Eloquent or the query builder.
+Laravel-OCI8 automatically binds the stream as `PDO::PARAM_LOB`, regardless of file size.
+
+For example, given a `blob_files` table with a `filename` column and a `$table->binary('contents')` column in your migration:
+
+```php
+$stream = fopen(storage_path('app/report.pdf'), 'rb');
+
+try {
+    DB::table('blob_files')->insert([
+        'filename' => 'report.pdf',
+        'contents' => $stream,
+    ]);
+} finally {
+    fclose($stream);
+}
+```
+
+By default, the driver returns BLOBs as binary strings. Set `DB_BLOB_AS_STREAM=true` in `.env` to fetch them as PHP streams.
+If you previously published the Oracle configuration, add the `ATTR_BLOB_AS_STREAM` option shown in [Configuration](#configuration-optional).
+This setting only affects reads.
+
+With stream mode enabled, this Laravel route downloads `report.pdf` without loading the entire file into PHP memory:
+
+```php
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/download/report', function () {
+    $file = DB::table('blob_files')->where('filename', 'report.pdf')->firstOrFail();
+
+    return response()->streamDownload(function () use ($file) {
+        try {
+            fpassthru($file->contents);
+        } finally {
+            fclose($file->contents);
+        }
+    }, $file->filename, ['Content-Type' => 'application/pdf']);
+});
+```
+
 ## JSON support
 Laravel-OCI8 provides JSON query support for Oracle databases.
 
