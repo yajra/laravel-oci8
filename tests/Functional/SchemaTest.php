@@ -181,6 +181,25 @@ class SchemaTest extends TestCase
     }
 
     #[Test]
+    public function it_can_get_decimal_places_from_schema()
+    {
+        $schema = DB::connection()->getConfig('username');
+
+        if (Schema::hasTable($schema.'.foo')) {
+            Schema::drop($schema.'.foo');
+        }
+
+        DB::statement('create table "foo" ("NUMBER_WITH_PLACES" number(12,4), "NUMBER_WITH_ZERO_PLACES" number(*,0), "NUMBER_WITHOUT_PLACES" number)');
+
+        $columns = Schema::getColumns($schema.'.foo');
+
+        $this->assertCount(3, $columns);
+        $this->assertTrue(collect($columns)->contains(fn ($column) => $column['name'] === 'number_with_places' && $column['places'] === 4));
+        $this->assertTrue(collect($columns)->contains(fn ($column) => $column['name'] === 'number_with_zero_places' && $column['places'] === 0));
+        $this->assertTrue(collect($columns)->contains(fn ($column) => $column['name'] === 'number_without_places' && $column['places'] === null));
+    }
+
+    #[Test]
     public function it_can_get_views()
     {
         DB::statement('create view "USERS_VIEW" as select "ID", "NAME" from "USERS"');
