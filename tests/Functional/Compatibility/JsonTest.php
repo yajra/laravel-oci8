@@ -444,6 +444,15 @@ class JsonTest extends TestCase
         ]));
 
         try {
+            foreach (['whereJsonContains', 'whereJsonOverlaps'] as $method) {
+                $matches = $legacy->table('json_test')
+                    ->{$method}('options', DB::raw("RPAD('x', 3997, 'x')"))
+                    ->pluck('id')
+                    ->all();
+
+                $this->assertEquals([1], $matches);
+            }
+
             foreach ($strings as $id => $value) {
                 $matches = $legacy->table('json_test')
                     ->whereJsonOverlaps('options', [$value])
@@ -473,10 +482,12 @@ class JsonTest extends TestCase
         DB::table('json_test')->insert([
             ['id' => 1, 'options' => '[42]'],
             ['id' => 2, 'options' => '["42"]'],
+            ['id' => 3, 'options' => '[null]'],
+            ['id' => 4, 'options' => '[""]'],
         ]);
 
         foreach (['whereJsonContains', 'whereJsonOverlaps'] as $method) {
-            foreach ([['42', 1], ['40 + 2', 1], ["'42'", 2]] as [$expression, $id]) {
+            foreach ([['42', 1], ['40 + 2', 1], ["'42'", 2], ['NULL', 3], ['NULLIF(1, 1)', 3]] as [$expression, $id]) {
                 $matches = DB::table('json_test')
                     ->{$method}('options', DB::raw($expression))
                     ->pluck('id')

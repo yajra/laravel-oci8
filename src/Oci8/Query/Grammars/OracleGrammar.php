@@ -1367,6 +1367,7 @@ class OracleGrammar extends Grammar
      *
      * @param  string  $column
      * @param  mixed  $value
+     *
      * @throws RuntimeException
      */
     protected function compileJsonOverlaps($column, $value): string
@@ -1399,11 +1400,13 @@ class OracleGrammar extends Grammar
             ? "value CLOB PATH '$', value_type VARCHAR2(7) PATH '$.type()'"
             : "value VARCHAR2(4000) PATH '$', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH '$'";
 
-        if ($supportsClob && array_filter($values, $this->isExpression(...))) {
+        $hasExpression = array_filter($values, $this->isExpression(...)) !== [];
+
+        if ($supportsClob && $hasExpression) {
             $columns .= ", wrapped_value CLOB FORMAT JSON WITH WRAPPER PATH '$'";
         }
 
-        if (array_filter($values, fn ($value) => is_int($value) || is_float($value))) {
+        if ((! $supportsClob && $hasExpression) || array_filter($values, fn ($value) => is_int($value) || is_float($value))) {
             $columns .= ", number_value NUMBER PATH '$'";
         }
 
@@ -1416,9 +1419,11 @@ class OracleGrammar extends Grammar
             // Let Oracle encode the expression result with its SQL type intact.
             $expression = $this->getValue($value);
 
-            return $supportsClob
-                ? '(DBMS_LOB.COMPARE(jt.wrapped_value, JSON_ARRAY('.$expression.' RETURNING CLOB)) = 0)'
-                : '(jt.wrapped_value = JSON_ARRAY('.$expression.'))';
+            if (! $supportsClob) {
+                return $this->compileLegacyJsonExpressionComparison($expression);
+            }
+
+            return '(DBMS_LOB.COMPARE(jt.wrapped_value, JSON_ARRAY('.$expression.' NULL ON NULL RETURNING CLOB)) = 0)';
         }
 
         if ($value !== null && ! is_scalar($value)) {
@@ -1429,7 +1434,7 @@ class OracleGrammar extends Grammar
         $boundAsClob = is_string($value) && strlen($value) > 3999;
         [$type, $token, $comparison] = match (true) {
             is_int($value), is_float($value) => ['number', '[-0-9]', 'jt.number_value = '.$parameter],
-            is_bool($value) => ['boolean', '[tf]', "jt.value LIKE CASE WHEN ".$parameter." = '1' THEN 'true' ELSE 'false' END"],
+            is_bool($value) => ['boolean', '[tf]', 'jt.value LIKE CASE WHEN '.$parameter." = '1' THEN 'true' ELSE 'false' END"],
             $value === null => ['null', 'n', $parameter.' IS NULL'],
             $value === '' => ['string', '"', 'jt.value IS NULL AND '.$parameter.' IS NULL'],
             $supportsClob => ['string', '"', 'DBMS_LOB.COMPARE(jt.value, '.($boundAsClob ? $parameter : 'TO_CLOB('.$parameter.')').') = 0'],
@@ -1448,6 +1453,20 @@ class OracleGrammar extends Grammar
         }
 
         return '('.$typeCheck.' AND '.$comparison.')';
+    }
+
+    protected function compileLegacyJsonExpressionComparison(string $expression): string
+    {
+        // JSON_ARRAY is unavailable on 12.1 and can overflow on 12.2. Inspect only
+        // the first byte with DUMP to identify NUMBER, BINARY_FLOAT and BINARY_DOUBLE.
+        $numeric = 'REGEXP_LIKE(DUMP('.$expression.", 10, 1, 1), '^Typ=(2|100|101) ')";
+
+        // CASE guards numeric conversion for non-numeric strings.
+        return '(CASE WHEN ('.$expression.") IS NULL THEN CASE WHEN jt.wrapped_value = '[null]' THEN 1 END"
+            .' WHEN '.$numeric." THEN CASE WHEN REGEXP_LIKE(jt.wrapped_value, '^\\[[[:space:]]*[-0-9]')"
+            .' AND jt.number_value = TO_NUMBER('.$expression.') THEN 1 END'
+            ." WHEN (REGEXP_LIKE(jt.wrapped_value, '^\\[[[:space:]]*\"') OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL))"
+            .' AND jt.value = CAST('.$expression.' AS VARCHAR2(4000)) THEN 1 END = 1)';
     }
 
     /**

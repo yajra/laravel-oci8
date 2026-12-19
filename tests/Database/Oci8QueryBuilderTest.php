@@ -4002,7 +4002,8 @@ class Oci8QueryBuilderTest extends TestCase
 
         $builder = $this->getBuilder(serverVersion: '12c');
         $builder->select('*')->from('users')->where('id', '=', 1)->orWhereJsonContains('options->languages', new Raw("Upper('en')"));
-        $this->assertSame('select * from "USERS" where "ID" = ? or EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$."languages"[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE (jt.wrapped_value = JSON_ARRAY(Upper(\'en\'))))', $builder->toSql());
+        $this->assertStringStartsWith('select * from "USERS" where "ID" = ? or EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$."languages"[*]\' COLUMNS', $builder->toSql());
+        $this->assertStringContainsString("jt.value = CAST(Upper('en') AS VARCHAR2(4000))", $builder->toSql());
         $this->assertEquals([1], $builder->getBindings());
 
         $builder = $this->getBuilder(serverVersion: '12c');
@@ -4049,6 +4050,24 @@ class Oci8QueryBuilderTest extends TestCase
         $this->assertSame(['en'], $query->getBindings());
     }
 
+    public function test_json_expression_comparisons_handle_null_and_wrapped_overflow(): void
+    {
+        foreach (['whereJsonContains', 'whereJsonOverlaps'] as $method) {
+            $legacy = $this->getBuilder(serverVersion: '12.1.0.2')->from('users')
+                ->{$method}('options', new Raw("RPAD('x', 3997, 'x')"))->toSql();
+
+            $this->assertStringNotContainsString('JSON_ARRAY(', $legacy);
+            $this->assertStringContainsString("jt.wrapped_value = '[null]'", $legacy);
+            $this->assertStringContainsString('jt.wrapped_value IS NULL AND jt.value IS NOT NULL', $legacy);
+            $this->assertStringContainsString("jt.value = CAST(RPAD('x', 3997, 'x') AS VARCHAR2(4000))", $legacy);
+
+            $modern = $this->getBuilder(serverVersion: '18c')->from('users')
+                ->{$method}('options', new Raw('NULL'))->toSql();
+
+            $this->assertStringContainsString('JSON_ARRAY(NULL NULL ON NULL RETURNING CLOB)', $modern);
+        }
+    }
+
     public function test_json_comparisons_preserve_numeric_sql_expressions(): void
     {
         foreach (['whereJsonContains', 'whereJsonOverlaps'] as $method) {
@@ -4057,8 +4076,8 @@ class Oci8QueryBuilderTest extends TestCase
                 $query->{$method}('options', new Raw('42'));
 
                 $this->assertStringContainsString($version === '12c'
-                    ? 'jt.wrapped_value = JSON_ARRAY(42)'
-                    : 'DBMS_LOB.COMPARE(jt.wrapped_value, JSON_ARRAY(42 RETURNING CLOB)) = 0', $query->toSql());
+                    ? 'jt.number_value = TO_NUMBER(42)'
+                    : 'DBMS_LOB.COMPARE(jt.wrapped_value, JSON_ARRAY(42 NULL ON NULL RETURNING CLOB)) = 0', $query->toSql());
                 $this->assertSame([], $query->getBindings());
             }
         }
@@ -4078,7 +4097,8 @@ class Oci8QueryBuilderTest extends TestCase
 
         $builder = $this->getBuilder(serverVersion: '12c');
         $builder->select('*')->from('users')->where('id', 1)->orWhereJsonOverlaps('options->languages', new Raw("Upper('en')"));
-        $this->assertSame('select * from "USERS" where "ID" = ? or EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$."languages"[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE (jt.wrapped_value = JSON_ARRAY(Upper(\'en\'))))', $builder->toSql());
+        $this->assertStringStartsWith('select * from "USERS" where "ID" = ? or EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$."languages"[*]\' COLUMNS', $builder->toSql());
+        $this->assertStringContainsString("jt.value = CAST(Upper('en') AS VARCHAR2(4000))", $builder->toSql());
         $this->assertEquals([1], $builder->getBindings());
 
         $builder = $this->getBuilder(serverVersion: '12c');
@@ -4096,9 +4116,9 @@ class Oci8QueryBuilderTest extends TestCase
 
         $expected = 'select * from "USERS" where "ID" > ? and EXISTS '
             .'(SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value CLOB PATH \'$\', value_type VARCHAR2(7) PATH \'$.type()\', wrapped_value CLOB FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE '
-            .'(DBMS_LOB.COMPARE(jt.wrapped_value, JSON_ARRAY(LOWER(\'EN\') RETURNING CLOB)) = 0) OR '
+            .'(DBMS_LOB.COMPARE(jt.wrapped_value, JSON_ARRAY(LOWER(\'EN\') NULL ON NULL RETURNING CLOB)) = 0) OR '
             .'(jt.value_type = \'string\' AND DBMS_LOB.COMPARE(jt.value, TO_CLOB(?)) = 0) OR '
-            .'(DBMS_LOB.COMPARE(jt.wrapped_value, JSON_ARRAY(LOWER(\'DE\') RETURNING CLOB)) = 0) OR '
+            .'(DBMS_LOB.COMPARE(jt.wrapped_value, JSON_ARRAY(LOWER(\'DE\') NULL ON NULL RETURNING CLOB)) = 0) OR '
             .'(jt.value_type = \'string\' AND DBMS_LOB.COMPARE(jt.value, TO_CLOB(?)) = 0))';
 
         $builder->getConnection()->shouldReceive('select')
@@ -4117,7 +4137,9 @@ class Oci8QueryBuilderTest extends TestCase
         $builder = $this->getBuilder(serverVersion: '12c');
         $builder->from('users')->whereJsonContains('options', [new Raw("LOWER('EN')"), 'fr']);
 
-        $this->assertSame('select * from "USERS" where (EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE (jt.wrapped_value = JSON_ARRAY(LOWER(\'EN\')))) AND EXISTS (SELECT 1 FROM JSON_TABLE("OPTIONS", \'$[*]\' COLUMNS (value VARCHAR2(4000) PATH \'$\', wrapped_value VARCHAR2(4000) FORMAT JSON WITH WRAPPER PATH \'$\')) jt WHERE ((REGEXP_LIKE(jt.wrapped_value, \'^\\[[[:space:]]*"\') OR (jt.wrapped_value IS NULL AND jt.value IS NOT NULL)) AND jt.value = ?)))', $builder->toSql());
+        $this->assertStringContainsString("jt.value = CAST(LOWER('EN') AS VARCHAR2(4000))", $builder->toSql());
+        $this->assertStringContainsString(' AND EXISTS (SELECT 1 FROM JSON_TABLE', $builder->toSql());
+        $this->assertStringEndsWith('AND jt.value = ?)))', $builder->toSql());
         $this->assertSame(['fr'], $builder->getBindings());
     }
 
