@@ -4,6 +4,7 @@ namespace Yajra\Oci8\Schema;
 
 use Closure;
 use Illuminate\Database\Schema\Builder;
+use InvalidArgumentException;
 use Yajra\Oci8\Oci8Connection;
 
 /**
@@ -24,6 +25,72 @@ class OracleBuilder extends Builder
         parent::__construct($connection);
         $this->helper = new OracleAutoIncrementHelper($connection);
         $this->ctxDdlPreferences = new OraclePreferences($connection);
+    }
+
+    public static function databaseUser(string $name, int $maxLength = 128): string
+    {
+        if (! preg_match('/^[a-zA-Z][a-zA-Z0-9_$#]*$/D', $name)) {
+            throw new InvalidArgumentException('Invalid Oracle user name.');
+        }
+
+        if (strlen($name) > $maxLength) {
+            throw new InvalidArgumentException("Oracle user $name exceeds the $maxLength-byte limit. For parallel tests, shorten the provisioning username to leave room for _test_<token>.");
+        }
+
+        return strtoupper($name);
+    }
+
+    public static function databasePassword(string $name, #[\SensitiveParameter] string $secret): string
+    {
+        if ($secret === '') {
+            throw new InvalidArgumentException('Creating Oracle users requires a connection password.');
+        }
+
+        return 'Ora9_'.substr(hash_hmac('sha256', self::databaseUser($name), $secret), 0, 25);
+    }
+
+    public function createDatabase($name): bool
+    {
+        $user = self::databaseUser($name, $this->connection->getMaxLength());
+        $password = self::databasePassword($user, (string) $this->connection->getConfig('password'));
+
+        if ($this->connection->pretending()) {
+            return $this->connection->statement("CREATE USER \"$user\" IDENTIFIED BY ********");
+        }
+
+        // Keep the password out of Laravel's query log and query events.
+        try {
+            $this->connection->getPdo()->exec("CREATE USER \"$user\" IDENTIFIED BY \"$password\"");
+        } catch (\PDOException) {
+            // The driver includes the password-bearing SQL in its exception.
+            throw new \RuntimeException("Failed to create Oracle user $user.");
+        }
+
+        try {
+            return $this->connection->statement(
+                'GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE SEQUENCE, '.
+                'CREATE TRIGGER, CREATE PROCEDURE, CREATE TYPE, UNLIMITED TABLESPACE TO "'.$user.'"'
+            );
+        } catch (\Throwable $exception) {
+            $this->dropDatabaseIfExists($user);
+
+            throw $exception;
+        }
+    }
+
+    public function dropDatabaseIfExists($name): bool
+    {
+        $user = self::databaseUser($name, $this->connection->getMaxLength());
+
+        // Only suppress ORA-01918 (user does not exist).
+        return $this->connection->statement(<<<SQL
+            BEGIN
+                EXECUTE IMMEDIATE 'DROP USER "$user" CASCADE';
+            EXCEPTION
+                WHEN OTHERS THEN
+                    IF SQLCODE != -1918 THEN RAISE; END IF;
+            END;
+            SQL);
     }
 
     /**
