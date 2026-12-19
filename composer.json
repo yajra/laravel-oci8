@@ -23,7 +23,7 @@
         "illuminate/pagination": "^13",
         "illuminate/support": "^13",
         "illuminate/validation": "^13",
-        "yajra/laravel-pdo-via-oci8": "^3.7.1"
+        "yajra/laravel-pdo-via-oci8": "^3.10.0"
     },
     "require-dev": {
         "larastan/larastan": "^3.1.0",

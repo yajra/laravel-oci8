@@ -10,6 +10,7 @@ use Illuminate\Database\Query\JoinLateralClause;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use JsonSerializable;
+use OCILob;
 use RuntimeException;
 use stdClass;
 use Yajra\Oci8\Oci8Connection;
@@ -48,6 +49,18 @@ class OracleGrammar extends Grammar
      * @var int
      */
     protected $labelSearchFullText = 1;
+
+    public function substituteBindingsIntoRawSql($sql, $bindings): string
+    {
+        $bindings = array_map(static fn ($value) => match (true) {
+            is_resource($value),
+            gettype($value) === 'resource (closed)',
+            $value instanceof OCILob => '[LOB]',
+            default => $value,
+        }, $bindings);
+
+        return parent::substituteBindingsIntoRawSql($sql, $bindings);
+    }
 
     /**
      * Compile a delete statement with joins into SQL.
@@ -645,22 +658,11 @@ class OracleGrammar extends Grammar
 
         $columns = $this->columnize(array_keys(reset($values)));
 
-        $rowTemplates = array_map(fn ($row) => '('.$this->parameterize($row).')', $values);
-
-        if (count($rowTemplates) === 1) {
-            return "insert into $table ($columns) values {$rowTemplates[0]}";
+        if (count($values) === 1) {
+            return "insert into $table ($columns) values (".$this->parameterize(reset($values)).')';
         }
 
-        // Batch insert using Oracle-style "select ... from dual union all select ..."
-        $selects = [];
-        foreach ($values as $row) {
-            $parameters = implode(', ', array_map(fn ($v) => $this->parameter($v), $row));
-            $selects[] = 'select '.$parameters.' from dual';
-        }
-
-        $parameters = implode(' union all ', $selects);
-
-        return "insert into $table ($columns) $parameters";
+        return "insert into $table ($columns) ".$this->compileBatchSelect($values, forMerge: false);
     }
 
     /**
@@ -1247,11 +1249,33 @@ class OracleGrammar extends Grammar
 
     protected function compileUnionSelectFromDual(array $values): string
     {
-        return collect($values)->map(function ($record) {
-            $values = collect($record)->map(fn ($value, $key) => '? as '.$this->wrap($key))->implode(', ');
+        return $this->compileBatchSelect($values, forMerge: true);
+    }
 
-            return 'select '.$values.' from dual';
-        })->implode(' union all ');
+    private function compileBatchSelect(array $rows, bool $forMerge): string
+    {
+        // UNION ALL needs a consistent type even when the first row contains a null.
+        $blobColumns = [];
+        foreach ($rows as $row) {
+            $blobColumns += array_filter($row, is_resource(...));
+        }
+
+        $selects = [];
+        foreach ($rows as $row) {
+            $parameters = [];
+            foreach ($row as $column => $value) {
+                $parameter = $forMerge ? '?' : $this->parameter($value);
+                if ($value === null && isset($blobColumns[$column])) {
+                    $parameter = 'to_blob(?)';
+                }
+
+                $parameters[] = $forMerge ? $parameter.' as '.$this->wrap($column) : $parameter;
+            }
+
+            $selects[] = 'select '.implode(', ', $parameters).' from dual';
+        }
+
+        return implode(' union all ', $selects);
     }
 
     /**
