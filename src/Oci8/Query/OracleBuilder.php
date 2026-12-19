@@ -11,44 +11,6 @@ use Yajra\Oci8\Query\Processors\OracleProcessor;
 class OracleBuilder extends Builder
 {
     /**
-     * Insert a new record and get the value of the primary key.
-     */
-    public function insertLob(array $values, array $binaries, string $sequence = 'id'): int
-    {
-        /** @var OracleGrammar $grammar */
-        $grammar = $this->grammar;
-        $sql = $grammar->compileInsertLob($this, $values, $binaries, $sequence);
-
-        $values = $this->cleanBindings($values);
-        $binaries = $this->cleanBindings($binaries);
-
-        /** @var OracleProcessor $processor */
-        $processor = $this->processor;
-
-        return $processor->saveLob($this, $sql, $values, $binaries);
-    }
-
-    /**
-     * Update a new record with blob field.
-     */
-    public function updateLob(array $values, array $binaries, string $sequence = 'id'): bool
-    {
-        $bindings = array_values(array_merge($values, $this->getBindings()));
-
-        /** @var OracleGrammar $grammar */
-        $grammar = $this->grammar;
-        $sql = $grammar->compileUpdateLob($this, $values, $binaries, $sequence);
-
-        $values = $this->cleanBindings($bindings);
-        $binaries = $this->cleanBindings($binaries);
-
-        /** @var OracleProcessor $processor */
-        $processor = $this->processor;
-
-        return $processor->saveLob($this, $sql, $values, $binaries);
-    }
-
-    /**
      * Add a "where in" clause to the query.
      * Split one WHERE IN clause into multiple clauses each
      * with up to 1000 expressions to avoid ORA-01795.
