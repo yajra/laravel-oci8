@@ -1,3 +1,27 @@
+## [13.17.1](https://github.com/yajra/laravel-oci8/compare/v13.17.0...v13.17.1) (2026-12-18)
+
+### Bug Fixes
+
+* preserve nulls in batch BLOB inserts and upserts ([264dbfb](https://github.com/yajra/laravel-oci8/commit/264dbfb3e74762c83c745260689af4acea094872))
+
+## [13.17.0](https://github.com/yajra/laravel-oci8/compare/v13.16.1...v13.17.0) (2026-12-18)
+
+### Features
+
+* automatic blob handling ([5d4717b](https://github.com/yajra/laravel-oci8/commit/5d4717bc8c94a90c9e47ff5278dd3dddf815696a))
+
+### Bug Fixes
+
+* pint :robot: ([2175c0d](https://github.com/yajra/laravel-oci8/commit/2175c0d78586fd434b550241495a609aa68ff42c))
+* qualify the Oracle spatial metadata view during registration ([69788f7](https://github.com/yajra/laravel-oci8/commit/69788f7b828dc23abba2bd8e4c1f1ccd0200e633))
+
+## [13.16.1](https://github.com/yajra/laravel-oci8/compare/v13.16.0...v13.16.1) (2026-12-17)
+
+### Bug Fixes
+
+* clean up spatial metadata after dropping tables and columns ([033cbd6](https://github.com/yajra/laravel-oci8/commit/033cbd6b0cb4aba11f04101544e376ceeaab7ba1)), closes [#1058](https://github.com/yajra/laravel-oci8/issues/1058)
+* clean up spatial metadata after dropping tables and columns ([#1060](https://github.com/yajra/laravel-oci8/issues/1060)) ([98f0c52](https://github.com/yajra/laravel-oci8/commit/98f0c52a4745cab33864a1f59cdd9cd5e677455a)), closes [#1058](https://github.com/yajra/laravel-oci8/issues/1058)
+
 ## [13.16.0](https://github.com/yajra/laravel-oci8/compare/v13.15.3...v13.16.0) (2026-12-12)
 
 ### Features
