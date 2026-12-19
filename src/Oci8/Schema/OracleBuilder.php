@@ -3,7 +3,9 @@
 namespace Yajra\Oci8\Schema;
 
 use Closure;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Database\Schema\Builder;
+use InvalidArgumentException;
 use Yajra\Oci8\Oci8Connection;
 
 /**
@@ -51,8 +53,12 @@ class OracleBuilder extends Builder
      *
      * @param  string  $table
      */
-    protected function createBlueprint($table, ?Closure $callback = null): OracleBlueprint
+    protected function createBlueprint($table, ?Closure $callback = null): Blueprint
     {
+        if (isset($this->resolver)) {
+            return parent::createBlueprint($table, $callback);
+        }
+
         return new OracleBlueprint($this->connection, $table, $callback);
     }
 
@@ -72,6 +78,8 @@ class OracleBuilder extends Builder
                 $this->helper->dropAutoIncrementObjects($table);
             }
         }
+
+        $this->ctxDdlPreferences->createPreferences($blueprint);
 
         $this->build($blueprint);
     }
@@ -99,7 +107,7 @@ class OracleBuilder extends Builder
             $this->ctxDdlPreferences->dropAllPreferences();
         }
 
-        $this->connection->statement($this->grammar->compileDropAllTables());
+        $this->connection->statement($this->grammar->compileDropAllTables($this->connection->getSchema()));
     }
 
     /**
@@ -107,7 +115,7 @@ class OracleBuilder extends Builder
      */
     public function dropAllViews(): void
     {
-        $this->connection->statement($this->grammar->compileDropAllViews());
+        $this->connection->statement($this->grammar->compileDropAllViews($this->connection->getSchema()));
     }
 
     /**
@@ -115,7 +123,7 @@ class OracleBuilder extends Builder
      */
     public function dropAllTypes(): void
     {
-        $this->connection->statement($this->grammar->compileDropAllTypes());
+        $this->connection->statement($this->grammar->compileDropAllTypes($this->connection->getSchema()));
     }
 
     /**
@@ -139,11 +147,12 @@ class OracleBuilder extends Builder
      */
     public function getColumnListing($table): array
     {
-        $database = $this->connection->getConfig('username');
+        [$schema, $table] = $this->parseSchemaAndTable($table);
+
         $table = $this->connection->getTablePrefix().$table;
         /** @var Grammars\OracleGrammar $grammar */
         $grammar = $this->grammar;
-        $results = $this->connection->select($grammar->compileColumnExists($database, $table));
+        $results = $this->connection->select($grammar->compileColumnExists($schema, $table));
 
         return $this->connection->getPostProcessor()->processColumnListing($results);
     }
@@ -177,10 +186,15 @@ class OracleBuilder extends Builder
     {
         $parts = explode('.', $reference);
 
-        // We will use the default schema unless the schema has been specified in the
-        // query. If the schema has been specified in the query then we can use it
-        // instead of a default schema configured in the connection search path.
-        $schema = $this->connection->getConfig('username');
+        if (count($parts) > 2) {
+            throw new InvalidArgumentException(
+                "Using three-part references is not supported, you may use `Schema::connection('{$parts[0]}')` instead."
+            );
+        }
+
+        // Use the connection's effective schema unless the object reference includes
+        // an explicit owner.
+        $schema = $this->connection->getSchema();
 
         if (count($parts) === 2) {
             $schema = $parts[0];
@@ -214,7 +228,7 @@ class OracleBuilder extends Builder
     public function disableForeignKeyConstraints(): bool
     {
         return $this->connection->statement(
-            $this->grammar->compileDisableForeignKeyConstraints($this->connection->getConfig('username'))
+            $this->grammar->compileDisableForeignKeyConstraints($this->connection->getSchema())
         );
     }
 
@@ -224,7 +238,7 @@ class OracleBuilder extends Builder
     public function enableForeignKeyConstraints(): bool
     {
         return $this->connection->statement(
-            $this->grammar->compileEnableForeignKeyConstraints($this->connection->getConfig('username'))
+            $this->grammar->compileEnableForeignKeyConstraints($this->connection->getSchema())
         );
     }
 
@@ -235,7 +249,7 @@ class OracleBuilder extends Builder
     {
         return $this->connection->getPostProcessor()->processTables(
             $this->connection->selectFromWriteConnection(
-                $this->grammar->compileTables($schema ?? $this->connection->getConfig('username'))
+                $this->grammar->compileTables($schema ?? $this->connection->getSchema())
             )
         );
     }

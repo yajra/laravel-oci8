@@ -145,6 +145,16 @@ class Oci8ConnectionTest extends TestCase
         $this->assertSame('original', $connection->getSchema());
     }
 
+    public function test_schema_prefix_is_the_effective_schema()
+    {
+        $connection = new Oci8Connection(new Oci8ConnectionTestMockPDO, config: [
+            'username' => 'original',
+            'prefix_schema' => 'reporting',
+        ]);
+
+        $this->assertSame('reporting', $connection->getSchema());
+    }
+
     public function test_get_schema_prefix()
     {
         $connection = m::mock(Oci8Connection::class);
