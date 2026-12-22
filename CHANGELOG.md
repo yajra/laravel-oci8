@@ -1,3 +1,14 @@
+## [13.18.0](https://github.com/yajra/laravel-oci8/compare/v13.17.1...v13.18.0) (2026-12-22)
+
+### Features
+
+* add 'places' key to column definition array ([#1061](https://github.com/yajra/laravel-oci8/issues/1061)) ([9b01995](https://github.com/yajra/laravel-oci8/commit/9b01995d0301f2c0a5b80cb58b9f9874261ebf3e))
+* support bitwise operators in Oracle queries ([#1042](https://github.com/yajra/laravel-oci8/issues/1042)) ([ff0b5fc](https://github.com/yajra/laravel-oci8/commit/ff0b5fc23f5d276ea353a36b35623ad5503c8229))
+
+### Bug Fixes
+
+* reject null XOR masks in nested Oracle joins ([9b8c8a2](https://github.com/yajra/laravel-oci8/commit/9b8c8a2192d5e8deb205b6509fd18c00cb10a7ae))
+
 ## [13.17.1](https://github.com/yajra/laravel-oci8/compare/v13.17.0...v13.17.1) (2026-12-18)
 
 ### Bug Fixes
