@@ -13,6 +13,7 @@ use Illuminate\Pagination\Paginator;
 use InvalidArgumentException;
 use Mockery as m;
 use Mockery\MockInterface;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Yajra\Oci8\Oci8Connection as Connection;
@@ -1540,6 +1541,209 @@ class Oci8QueryBuilderTest extends TestCase
         $builder = $this->getBuilder();
         $builder->select('*')->from('users')->having('email', 1)->orHaving('email', 2);
         $this->assertSame('select * from "USERS" having "EMAIL" = ? or "EMAIL" = ?', $builder->toSql());
+    }
+
+    public function test_bitwise_where()
+    {
+        $builder = $this->getBuilder();
+        $builder->select('*')->from('users')->where('flags', '&', 4);
+
+        $this->assertEquals('select * from "USERS" where (BITAND("FLAGS", ?)) != 0', $builder->toSql());
+    }
+
+    public function test_bitwise_where_supports_missing_oracle_operators()
+    {
+        $tests = [
+            ['|', 'select * from "USERS" where GREATEST(ABS(TRUNC("FLAGS")), ABS(TRUNC(CAST(? AS NUMBER)))) != 0'],
+            ['^', 'select * from "USERS" where TRUNC("FLAGS") != TRUNC(CAST(? AS NUMBER))'],
+            ['#', 'select * from "USERS" where TRUNC("FLAGS") != TRUNC(CAST(? AS NUMBER))'],
+            ['<<', 'select * from "USERS" where TRUNC("FLAGS") != (0 * CAST(? AS NUMBER))'],
+            ['>>', 'select * from "USERS" where FLOOR(TRUNC("FLAGS") / POWER(2, LEAST(CAST(? AS NUMBER), 128))) != 0'],
+            ['&~', 'select * from "USERS" where BITAND(TRUNC("FLAGS"), -1 - TRUNC(CAST(? AS NUMBER))) != 0'],
+        ];
+
+        foreach ($tests as [$operator, $sql]) {
+            $builder = $this->getBuilder();
+            $builder->select('*')->from('users')->where('flags', $operator, 4);
+
+            $this->assertSame($sql, $builder->toSql());
+            $this->assertSame([4], $builder->getBindings());
+        }
+    }
+
+    public function test_bitwise_where_rejects_null_mask_for_xor_alias(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        $this->getBuilder()->where('flags', '#', null);
+    }
+
+    #[TestWith(['^', false])]
+    #[TestWith(['#', false])]
+    #[TestWith(['^', true])]
+    #[TestWith(['#', true])]
+    public function test_bitwise_join_rejects_null_xor_masks(string $operator, bool $nested): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        $this->getBuilder()->from('users')->join('memberships', function ($join) use ($operator, $nested) {
+            if ($nested) {
+                $join->where(fn ($query) => $query->where('memberships.flags', $operator, null));
+            } else {
+                $join->where('memberships.flags', $operator, null);
+            }
+        });
+    }
+
+    #[TestWith(['^'])]
+    #[TestWith(['#'])]
+    public function test_bitwise_join_binds_direct_and_nested_xor_masks(string $operator): void
+    {
+        $builder = $this->getBuilder()->from('users')->join('memberships', function ($join) use ($operator) {
+            $join->where('memberships.flags', $operator, 4)
+                ->where(fn ($query) => $query->where('memberships.flags', $operator, 8));
+        });
+
+        $xor = 'TRUNC("MEMBERSHIPS"."FLAGS") != TRUNC(CAST(? AS NUMBER))';
+        $this->assertSame('select * from "USERS" inner join "MEMBERSHIPS" on '.$xor.' and ('.$xor.')', $builder->toSql());
+        $this->assertSame([4, 8], $builder->getBindings());
+    }
+
+    public function test_bitwise_where_normalizes_fractional_and_raw_operands()
+    {
+        $tests = [
+            ['|', 4.5, 'select * from "USERS" where GREATEST(ABS(TRUNC("FLAGS")), ABS(TRUNC(CAST(? AS NUMBER)))) != 0', [4.5]],
+            ['^', 4.5, 'select * from "USERS" where TRUNC("FLAGS") != TRUNC(CAST(? AS NUMBER))', [4.5]],
+            ['#', new Raw('mask_value'), 'select * from "USERS" where TRUNC("FLAGS") != TRUNC(CAST(mask_value AS NUMBER))', []],
+        ];
+
+        foreach ($tests as [$operator, $value, $sql, $bindings]) {
+            $builder = $this->getBuilder();
+            $builder->select('*')->from('users')->where('flags', $operator, $value);
+
+            $this->assertSame($sql, $builder->toSql());
+            $this->assertSame($bindings, $builder->getBindings());
+        }
+    }
+
+    public function test_bitwise_where_preserves_scalar_subquery_binding_order()
+    {
+        $subquery = $this->getBuilder()->from('masks')->select('flags')
+            ->where('kind', 'default')->where('enabled', 1);
+        $left = 'TRUNC((select "FLAGS" from "MASKS" where "KIND" = ? and "ENABLED" = ?))';
+        $right = 'TRUNC(CAST(? AS NUMBER))';
+
+        $predicates = [
+            '|' => "GREATEST(ABS($left), ABS($right)) != 0",
+            '^' => "$left != $right",
+            '#' => "$left != $right",
+            '&~' => "BITAND($left, -1 - $right) != 0",
+        ];
+
+        foreach ($predicates as $operator => $predicate) {
+            $builder = $this->getBuilder()->from('users')
+                ->where('active', 1)->where($subquery, $operator, 4)->where('team_id', 7);
+
+            $this->assertSame('select * from "USERS" where "ACTIVE" = ? and '.$predicate.' and "TEAM_ID" = ?', $builder->toSql());
+            $this->assertSame([1, 'default', 1, 4, 7], $builder->getBindings());
+        }
+    }
+
+    public function test_bitwise_where_compiles_right_hand_subqueries_in_binding_order(): void
+    {
+        $mask = $this->getBuilder()->from('masks')->select('mask')->where('kind', 'default');
+        $select = '(select "MASK" from "MASKS" where "KIND" = ?)';
+
+        foreach ([
+            '&' => '(BITAND("FLAGS", '.$select.')) != 0',
+            '#' => 'TRUNC("FLAGS") != TRUNC(CAST('.$select.' AS NUMBER))',
+            '<<' => 'TRUNC("FLAGS") != (0 * CAST('.$select.' AS NUMBER))',
+            '=' => '"FLAGS" = '.$select,
+        ] as $operator => $predicate) {
+            $builder = $this->getBuilder()->from('users')
+                ->where('active', 1)->where('flags', $operator, $mask)->where('team_id', 7);
+
+            $this->assertSame('select * from "USERS" where "ACTIVE" = ? and '.$predicate.' and "TEAM_ID" = ?', $builder->toSql());
+            $this->assertSame([1, 'default', 7], $builder->getBindings());
+        }
+    }
+
+    public function test_large_left_shifts_keep_the_count_binding_without_exponentiation(): void
+    {
+        $builder = $this->getBuilder()->from('users')->select('flags')
+            ->where('flags', '<<', 1000)->groupBy('flags')->having('flags', '<<', 2000);
+
+        $predicate = 'TRUNC("FLAGS") != (0 * CAST(? AS NUMBER))';
+        $this->assertSame('select "FLAGS" from "USERS" where '.$predicate.' group by "FLAGS" having '.$predicate, $builder->toSql());
+        $this->assertSame([1000, 2000], $builder->getBindings());
+    }
+
+    public function test_bitwise_where_groups_raw_left_operands_before_shifting()
+    {
+        $predicates = [
+            '<<' => 'TRUNC(flags + 1) != (0 * CAST(? AS NUMBER))',
+            '>>' => 'FLOOR(TRUNC(flags + 1) / POWER(2, LEAST(CAST(? AS NUMBER), 128))) != 0',
+        ];
+
+        foreach ($predicates as $operator => $predicate) {
+            $builder = $this->getBuilder()->from('users')->where(new Raw('flags + 1'), $operator, 2);
+
+            $this->assertSame('select * from "USERS" where '.$predicate, $builder->toSql());
+            $this->assertSame([2], $builder->getBindings());
+        }
+    }
+
+    public function test_bitwise_where_truncates_fractional_left_operands()
+    {
+        $builder = $this->getBuilder()->from('users')->where(new Raw('flags + 0.5'), '^', 4);
+
+        $this->assertSame('select * from "USERS" where TRUNC(flags + 0.5) != TRUNC(CAST(? AS NUMBER))', $builder->toSql());
+        $this->assertSame([4], $builder->getBindings());
+    }
+
+    public function test_bitwise_where_bounds_large_right_shift_counts_inside_power()
+    {
+        $builder = $this->getBuilder()->from('users')->where('flags', '>>', 1000);
+
+        $this->assertSame('select * from "USERS" where FLOOR(TRUNC("FLAGS") / POWER(2, LEAST(CAST(? AS NUMBER), 128))) != 0', $builder->toSql());
+        $this->assertSame([1000], $builder->getBindings());
+    }
+
+    public function test_bitwise_having()
+    {
+        $builder = $this->getBuilder();
+        $builder->select('*')->from('users')->groupBy('flags')->having('flags', '&', 4);
+
+        $this->assertEquals('select * from "USERS" group by "FLAGS" having (BITAND("FLAGS", ?)) != 0', $builder->toSql());
+    }
+
+    public function test_bitwise_having_supports_missing_oracle_operators()
+    {
+        $tests = [
+            ['|', 'select * from "USERS" group by "FLAGS" having GREATEST(ABS(TRUNC("FLAGS")), ABS(TRUNC(CAST(? AS NUMBER)))) != 0'],
+            ['^', 'select * from "USERS" group by "FLAGS" having TRUNC("FLAGS") != TRUNC(CAST(? AS NUMBER))'],
+            ['#', 'select * from "USERS" group by "FLAGS" having TRUNC("FLAGS") != TRUNC(CAST(? AS NUMBER))'],
+            ['<<', 'select * from "USERS" group by "FLAGS" having TRUNC("FLAGS") != (0 * CAST(? AS NUMBER))'],
+            ['>>', 'select * from "USERS" group by "FLAGS" having FLOOR(TRUNC("FLAGS") / POWER(2, LEAST(CAST(? AS NUMBER), 128))) != 0'],
+            ['&~', 'select * from "USERS" group by "FLAGS" having BITAND(TRUNC("FLAGS"), -1 - TRUNC(CAST(? AS NUMBER))) != 0'],
+        ];
+
+        foreach ($tests as [$operator, $sql]) {
+            $builder = $this->getBuilder();
+            $builder->select('*')->from('users')->groupBy('flags')->having('flags', $operator, 4);
+
+            $this->assertSame($sql, $builder->toSql());
+            $this->assertSame([4], $builder->getBindings());
+        }
+    }
+
+    public function test_bitwise_having_normalizes_fractional_and_raw_operands()
+    {
+        $builder = $this->getBuilder();
+        $builder->select('*')->from('users')->groupBy('flags')->having('flags', '|', 4.5);
+
+        $this->assertSame('select * from "USERS" group by "FLAGS" having GREATEST(ABS(TRUNC("FLAGS")), ABS(TRUNC(CAST(? AS NUMBER)))) != 0', $builder->toSql());
+        $this->assertSame([4.5], $builder->getBindings());
     }
 
     public function test_having_followed_by_select_get()
