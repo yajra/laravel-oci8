@@ -1609,6 +1609,46 @@ class Oci8QueryBuilderTest extends TestCase
         $this->assertSame([4, 8], $builder->getBindings());
     }
 
+    #[TestWith(['^'])]
+    #[TestWith(['#'])]
+    public function test_bitwise_nested_join_rejects_null_xor_masks(string $operator): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        $this->getBuilder()->from('users')->join('memberships', function ($join) use ($operator) {
+            $join->on('memberships.user_id', '=', 'users.id');
+            $join->join('roles', function ($roles) use ($operator) {
+                $roles->on('roles.id', '=', 'memberships.role_id')
+                    ->where('roles.flags', $operator, null);
+            });
+        });
+    }
+
+    #[TestWith(['^', false])]
+    #[TestWith(['#', false])]
+    #[TestWith(['^', true])]
+    #[TestWith(['#', true])]
+    public function test_bitwise_nested_join_binds_xor_masks(string $operator, bool $grouped): void
+    {
+        $builder = $this->getBuilder()->from('users')->join('memberships', function ($join) use ($operator, $grouped) {
+            $join->on('memberships.user_id', '=', 'users.id');
+            $join->join('roles', function ($roles) use ($operator, $grouped) {
+                $roles->on('roles.id', '=', 'memberships.role_id');
+
+                if ($grouped) {
+                    $roles->where(fn ($query) => $query->where('roles.flags', $operator, 4));
+                } else {
+                    $roles->where('roles.flags', $operator, 4);
+                }
+            });
+        });
+
+        $xor = 'TRUNC("ROLES"."FLAGS") != TRUNC(CAST(? AS NUMBER))';
+        $predicate = $grouped ? '('.$xor.')' : $xor;
+        $this->assertSame('select * from "USERS" inner join ("MEMBERSHIPS" inner join "ROLES" on "ROLES"."ID" = "MEMBERSHIPS"."ROLE_ID" and '.$predicate.') on "MEMBERSHIPS"."USER_ID" = "USERS"."ID"', $builder->toSql());
+        $this->assertSame([4], $builder->getBindings());
+    }
+
     public function test_bitwise_where_normalizes_fractional_and_raw_operands()
     {
         $tests = [

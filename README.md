@@ -366,6 +366,8 @@ $groups = DB::table('bitwise_flags')
 | `<<` (left shift) | The truncated value is nonzero and the shift count is not null. |
 | `>>` (arithmetic right shift) | Dividing the value by two raised to the shift count and rounding down gives a nonzero result. |
 
+Passing PHP `null` as the mask for `^` or `#` throws `InvalidArgumentException`, including in nested joins.
+
 Oracle truncates fractional values and masks toward zero. Use nonnegative integer shift counts.
 The driver caps right shifts at 128 bits, so larger counts yield `0` for nonnegative values and `-1` for negative values.
 
