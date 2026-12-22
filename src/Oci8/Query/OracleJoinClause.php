@@ -13,4 +13,10 @@ class OracleJoinClause extends JoinClause
 
         $this->operators[] = '#';
     }
+
+    protected function newJoinClause(Builder $parentQuery, $type, $table): self
+    {
+        // Grouped conditions recreate the parent using the query builder's constructor.
+        return new self($this->newParentQuery(), $type, $table);
+    }
 }
