@@ -189,7 +189,7 @@ class SchemaTest extends TestCase
             Schema::drop($schema.'.foo');
         }
 
-        DB::statement('create table "foo" ("NUMBER_WITH_PLACES" number(12,4), "NUMBER_WITH_ZERO_PLACES" number(*,0), "NUMBER_WITHOUT_PLACES" number)');
+        DB::statement('create table "FOO" ("NUMBER_WITH_PLACES" number(12,4), "NUMBER_WITH_ZERO_PLACES" number(*,0), "NUMBER_WITHOUT_PLACES" number)');
 
         $columns = Schema::getColumns($schema.'.foo');
 
